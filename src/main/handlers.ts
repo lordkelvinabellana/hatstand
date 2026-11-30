@@ -492,7 +492,8 @@ export function createHandlers(context: HandlerContext): Record<string, Handler>
             return;
           }
           if (!isRecord(settings)) return;
-          const cleaned = `${JSON.stringify(withoutPetHooks(settings), null, 2)}\n`;
+          const script = path.join(root, 'pet-hook.sh');
+          const cleaned = `${JSON.stringify(withoutPetHooks(settings, script), null, 2)}\n`;
           if (cleaned !== text) await writeFileAtomic(file, cleaned);
         });
       }
