@@ -24,7 +24,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 }
             }
             let status: [String: Any] = ["visible": window.isVisible, "minimized": window.isMiniaturized,
-                "hidden": NSApp.isHidden, "active": NSApp.isActive, "reopens": reopens, "command": command]
+                "hidden": NSApp.isHidden, "active": NSApp.isActive, "reopens": reopens, "command": command,
+                "environment": ProcessInfo.processInfo.environment.filter { $0.key.hasPrefix("CLAUDE_") || $0.key.hasPrefix("ANTHROPIC_") }]
             if let data = try? JSONSerialization.data(withJSONObject: status) {
                 try? data.write(to: root.appendingPathComponent("status.json"), options: .atomic)
             }
