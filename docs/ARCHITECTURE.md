@@ -92,6 +92,15 @@ Profile folders are named by a stable UUID, so renaming a client never moves dat
 
 Process listing uses PowerShell and CIM, because Node can't read other processes' command lines.
 
+### The Claude the user already had (macOS)
+
+One profile can keep the default Claude instead of getting its own (`existing-claude.json`, this computer only; it never syncs). Its `desktop` and `code` folders are then the user's (`~/Library/Application Support/Claude`, `~/.claude`), and only its `base` is Hatstand's.
+
+- Nothing creates, moves, trashes, deletes or writes anything in the user's folders. That rules out pet hooks and the second brain, which work by editing `~/.claude`; those files can also load in other profiles' sessions, which would mix clients. Its pet shows only whether it is open. `test:ui` compares every file, mode, inode and timestamp there after each action.
+- It starts without `--user-data-dir` and owns a Claude process that has none. No other profile can own, focus or close that process; the native helper checks this again (`existing:` marks the one that may). Close all skips it.
+- No profile's vault can be put inside those folders.
+- Windows isn't supported: where the default Claude keeps its data there depends on how it was installed.
+
 ## Windows integration
 
 Squirrel installs `Hatstand.exe` under a versioned `app-x.y.z` folder that is replaced on update. Shortcuts, jump-list entries, and the Start with Windows entry therefore run `Update.exe --processStart Hatstand.exe --process-start-args "…"` (`stableLauncher` in `paths.ts`). Command-line `--profile=` values reach the running instance through Electron's `second-instance` event.

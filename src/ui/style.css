@@ -1435,14 +1435,32 @@ small {
   display: grid;
   gap: 8px;
 }
-.vault-dialog label.choice {
+.vault-dialog label.choice,
+.editor label.choice,
+.setup-card label.choice {
   display: flex;
+  flex-direction: row;
   align-items: center;
+  margin: 0;
   gap: 10px;
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
   cursor: pointer;
+}
+.choice input {
+  accent-color: var(--accent, #2f8f74);
+}
+.setup-card .choice-list,
+.editor-body .choice-list {
+  margin: 16px 0;
+}
+.choice strong {
+  font-size: 13px;
+}
+.choice small {
+  color: var(--muted);
+  font-weight: 400;
 }
 .choice.chosen {
   border-color: var(--accent, #2f8f74);

@@ -376,7 +376,7 @@ export const ProfilesPage = forwardRef<HTMLInputElement, Props>(function Profile
                             <button type="button" role="menuitem" onClick={() => props.onEdit(profile.id)}>
                               Edit profile
                             </button>
-                            {!profile.brain.external && (
+                            {!profile.brain.external && !profile.existing && (
                               <button
                                 type="button"
                                 role="menuitem"

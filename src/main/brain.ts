@@ -81,9 +81,12 @@ export async function brainStatus(root: string, controller: Controller, id: stri
     enabled: false,
     vault: '',
   };
-  const settings = await readJson(path.join(controller.directories(id).code, 'settings.json'));
+  const { code, existing } = controller.directories(id);
+  const settings = existing ? null : await readJson(path.join(code, 'settings.json'));
   return {
     ...choice,
+    // The user's own Claude is never changed; ~/.claude also loads in other profiles' sessions, which would mix notes.
+    enabled: choice.enabled && !existing,
     folder: choice.vault || path.join(controller.directories(id).base, 'vault'),
     external: !!settings && hasExternalCapture(settings),
   };
@@ -107,8 +110,13 @@ export async function checkVault(
   const folder = vault || path.join(own.base, 'vault');
   if ([os.homedir(), path.parse(folder).root].some((f) => path.resolve(f) === path.resolve(folder)))
     throw new Error('Choose a folder for notes, not your whole home folder or drive.');
-  if ([own.desktop, own.code].some((f) => vaultsOverlap(folder, f)))
-    throw new Error('Choose a folder outside this profile’s Claude data.');
+  const { existing } = controller;
+  if (
+    [own.desktop, own.code, ...(existing ? [existing.desktop, existing.code] : [])].some((f) =>
+      vaultsOverlap(folder, f),
+    )
+  )
+    throw new Error('Choose a folder outside Claude’s own data.');
   for (const other of profiles) {
     if (other.id === id) continue;
     const vault = (await brainStatus(root, controller, other.id)).folder;
@@ -184,7 +192,8 @@ export async function wireBrains(root: string, controller: Controller, profiles:
   for (const profile of profiles) {
     const choice = brains[profile.id];
     if (!choice) continue;
-    const { code } = controller.directories(profile.id);
+    const { code, existing } = controller.directories(profile.id);
+    if (existing) continue;
     if (!(await fs.stat(code).catch(() => undefined))?.isDirectory()) continue;
     const settingsFile = path.join(code, 'settings.json');
     const settings = await readJson(settingsFile);

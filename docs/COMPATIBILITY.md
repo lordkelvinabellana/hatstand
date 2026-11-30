@@ -7,7 +7,7 @@ Hatstand depends on Claude Desktop behavior that Anthropic does not document. Th
 
 ## How it works
 
-Claude Desktop contains an override, `CLAUDE_USER_DATA_DIR`, that sets Electron's user data folder. Hatstand launches the installed `Claude.exe` with, for each profile:
+Electron apps take their data folder from the `--user-data-dir` argument. Claude Desktop also has an override, `CLAUDE_USER_DATA_DIR`; its own log message in 7.37095.0 (macOS) says signed builds ignore it, so the argument is what separates profiles there. Hatstand launches the installed `Claude.exe` with, for each profile:
 
 - `CLAUDE_USER_DATA_DIR` and a matching `--user-data-dir=` argument pointing to `profiles\<id>\desktop`;
 - `CLAUDE_CONFIG_DIR` pointing to `profiles\<id>\code`;

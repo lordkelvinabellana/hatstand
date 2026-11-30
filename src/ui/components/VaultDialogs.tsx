@@ -16,7 +16,7 @@ export interface VaultEntry {
 export function vaultEntries(profiles: ProfileView[]): VaultEntry[] {
   const vaults = new Map<string, VaultEntry>();
   for (const p of profiles) {
-    if (p.archived || !p.brain.enabled || p.brain.external) continue;
+    if (p.archived || p.existing || !p.brain.enabled || p.brain.external) continue;
     const entry = vaults.get(p.brain.folder);
     if (entry) entry.profiles.push(p);
     else vaults.set(p.brain.folder, { folder: p.brain.folder, name: '', profiles: [p] });
@@ -160,7 +160,9 @@ export function SetupVault(props: { profile: ProfileView; onClose(): void }) {
 export function ShareVault(props: { vault: VaultEntry; onClose(): void }) {
   const { data, run } = useApp();
   const inside = new Set(props.vault.profiles.map((p) => p.id));
-  const others = data.profiles.filter((p) => !p.archived && !inside.has(p.id) && !p.brain.external);
+  const others = data.profiles.filter(
+    (p) => !p.archived && !p.existing && !inside.has(p.id) && !p.brain.external,
+  );
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
 

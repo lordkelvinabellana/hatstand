@@ -194,7 +194,9 @@ export class Pets {
 
   /** Adds the pet hooks to the profile's Claude Code settings; never overwrites a file it cannot read. */
   private async installHooks(id: string) {
-    const code = this.controller.directories(id).code;
+    const { code, existing } = this.controller.directories(id);
+    // The user's own Claude is never changed, so its pet shows only whether it is open.
+    if (existing) return;
     // A profile that was never launched has no folders; creating them would look like leftover data.
     if (!(await fs.stat(code).catch(() => undefined))?.isDirectory()) return;
     const file = path.join(code, 'settings.json');

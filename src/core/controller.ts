@@ -1,4 +1,6 @@
+import * as fs from 'node:fs/promises';
 import path from 'node:path';
+import type { ExistingClaude } from './existing.ts';
 import { ownsProcess, profilePaths, processUsesDirectory } from './launch.ts';
 import type { ProcessObservation } from './launch.ts';
 import { assertId } from './profiles.ts';
@@ -16,14 +18,22 @@ export interface ControllerDeps {
   store: ProfileStore;
   listProcesses(): Promise<ProcessObservation[]>;
   detectInstallation(override: string): Promise<Installation | null>;
-  launchProcess(installation: Installation, desktop: string, code: string): Promise<unknown>;
+  launchProcess(
+    installation: Installation,
+    desktop: string,
+    code: string,
+    existing: boolean,
+  ): Promise<unknown>;
   closeProcess(
     installation: Installation,
     desktop: string,
     process: ProcessObservation,
     force: boolean,
+    existing: boolean,
   ): Promise<void>;
   ensureDirectory(directory: string, base: string): Promise<void>;
+  /** The user's own Claude, where one profile can keep it (macOS). */
+  existing?: ExistingClaude;
   log(action: string, id?: string): Promise<void>;
   sleep(ms: number): Promise<void>;
   now(): number;
@@ -50,11 +60,15 @@ export interface ProfileDirectories {
   trusted: string;
   /** Attached through bindings.json rather than created by Hatstand. */
   bound: boolean;
+  /** Desktop and code are the user's own Claude: never created, moved or deleted. */
+  existing: boolean;
 }
 
 export class Controller {
   settings: Settings = { ...defaults };
   bindings: Record<string, string> = {};
+  /** The profile that keeps the user's own Claude; '' when none does. */
+  existingProfile = '';
   installation: Installation | null = null;
   installationError = '';
   processError = '';
@@ -82,14 +96,29 @@ export class Controller {
         code: path.join(bound, 'code'),
         trusted: bound,
         bound: true,
+        existing: false,
       };
-    return { ...profilePaths(this.deps.root, id), trusted: this.deps.root, bound: false };
+    const own = { ...profilePaths(this.deps.root, id), trusted: this.deps.root, bound: false };
+    if (this.deps.existing && id === this.existingProfile)
+      return { ...own, ...this.deps.existing, existing: true };
+    return { ...own, existing: false };
+  }
+  get existing(): ExistingClaude | undefined {
+    return this.deps.existing;
+  }
+  /** Whether the user's own Claude can become a profile, or already is one. */
+  async existingState(profiles: Profile[]): Promise<'none' | 'available' | 'adopted'> {
+    const { existing } = this.deps;
+    if (!existing || !this.installation) return 'none';
+    if (profiles.some((p) => p.id === this.existingProfile)) return 'adopted';
+    const info = await fs.stat(existing.desktop).catch(() => undefined);
+    return info?.isDirectory() ? 'available' : 'none';
   }
   owned(id: string): ProcessObservation | undefined {
     const installation = this.installation;
     if (!installation) return undefined;
-    const { desktop } = this.directories(id);
-    return this.processes.find((p) => ownsProcess(p, installation.executable, desktop));
+    const { desktop, existing } = this.directories(id);
+    return this.processes.find((p) => ownsProcess(p, installation.executable, desktop, existing));
   }
   /** Whether any observed main Claude process uses this Desktop data folder, regardless of executable. */
   usesDirectory(desktop: string): boolean {
@@ -188,13 +217,18 @@ export class Controller {
         );
       const paths = this.directories(id);
       const focusing = !!this.owned(id);
-      await this.deps.ensureDirectory(paths.desktop, paths.trusted);
-      await this.deps.ensureDirectory(paths.code, paths.trusted);
+      if (!paths.existing) {
+        await this.deps.ensureDirectory(paths.desktop, paths.trusted);
+        await this.deps.ensureDirectory(paths.code, paths.trusted);
+      } else if (!(await fs.stat(paths.desktop).catch(() => undefined))?.isDirectory())
+        throw new Error(
+          'The Claude this profile keeps has no data on this computer. Open Claude once first.',
+        );
       if (!focusing) {
         this.transitions.set(id, { status: 'starting', since: this.deps.now() });
         this.deps.changed();
       }
-      await this.deps.launchProcess(installation, paths.desktop, paths.code);
+      await this.deps.launchProcess(installation, paths.desktop, paths.code, paths.existing);
       await this.deps.log(focusing ? 'focus' : 'launch', id).catch(() => {});
       if (!focusing) {
         await this.deps.sleep(this.timings.launchSettle);
@@ -234,13 +268,13 @@ export class Controller {
     if (!process || !installation) return;
     if (this.busy.has(id)) throw new Error('This profile is busy. Try again in a moment.');
     this.busy.add(id);
-    const { desktop } = this.directories(id);
+    const { desktop, existing } = this.directories(id);
     this.transitions.set(id, { status: 'closing', since: this.deps.now() });
     this.deps.changed();
     let requestError: Error | undefined;
     try {
       try {
-        await this.deps.closeProcess(installation, desktop, process, force);
+        await this.deps.closeProcess(installation, desktop, process, force, existing);
         await this.deps.log(force ? 'force-close' : 'close', id).catch(() => {});
       } catch (error) {
         requestError = error as Error;
@@ -270,10 +304,12 @@ export class Controller {
     await this.launch(id);
   }
 
-  /** Politely closes every running profile; returns the ones that stayed open. */
+  /** Politely closes every running profile, never the user's own Claude; returns the ones that stayed open. */
   async closeAll(): Promise<{ id: string; message: string }[]> {
     await this.refresh();
-    const profiles = (await this.deps.store.load()).profiles.filter((p) => this.owned(p.id));
+    const profiles = (await this.deps.store.load()).profiles.filter(
+      (p) => this.owned(p.id) && !this.directories(p.id).existing,
+    );
     const failures: { id: string; message: string }[] = [];
     for (const profile of profiles) {
       try {

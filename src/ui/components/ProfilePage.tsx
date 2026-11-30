@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, Brain, FolderOpen, Pencil, Play, Share2 } from 'lucide-react';
 import type { SessionView } from '../../shared.ts';
 import { api, formatShortcut, useApp } from '../api.ts';
+import { hooksReason } from './ExistingClaude.tsx';
 import { PetAvatar } from './PetAvatar.tsx';
 import { statusLabels } from './ProfilesPage.tsx';
 import { SetupVault, ShareVault, vaultEntries } from './VaultDialogs.tsx';
@@ -124,9 +125,11 @@ export function ProfilePage(props: { id: string }) {
             <p className="n-hint">
               {data.platform !== 'darwin'
                 ? 'Running tasks show on macOS for now; Windows support is coming.'
-                : data.settings.pets
-                  ? 'Nothing running right now. Sessions show up here while Claude Code works.'
-                  : 'Running tasks come from the menu-bar pets. Turn them on in Settings to see them here.'}
+                : profile.existing
+                  ? hooksReason
+                  : data.settings.pets
+                    ? 'Nothing running right now. Sessions show up here while Claude Code works.'
+                    : 'Running tasks come from the menu-bar pets. Turn them on in Settings to see them here.'}
             </p>
           )}
         </div>
@@ -136,7 +139,9 @@ export function ProfilePage(props: { id: string }) {
             <Brain size={17} />
             Second brain
           </h2>
-          {profile.brain.external ? (
+          {profile.existing ? (
+            <p className="n-hint">{hooksReason}</p>
+          ) : profile.brain.external ? (
             <p className="n-hint">
               This profile runs its own capture.py hooks, so Hatstand leaves its notes alone.
             </p>
@@ -201,13 +206,17 @@ export function ProfilePage(props: { id: string }) {
             <dd>{profile.openAtStartup ? 'Yes' : 'No'}</dd>
             <dt>Claude data</dt>
             <dd>
-              <button
-                type="button"
-                className="text-button"
-                onClick={() => fire('openFolder', { id: profile.id })}
-              >
-                {profile.directory}
-              </button>
+              {profile.existing ? (
+                'Your own, where it always was'
+              ) : (
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => fire('openFolder', { id: profile.id })}
+                >
+                  {profile.directory}
+                </button>
+              )}
             </dd>
           </dl>
         </div>

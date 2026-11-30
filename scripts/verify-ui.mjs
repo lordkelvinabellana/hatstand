@@ -675,6 +675,118 @@ try {
   await page.getByRole('button', { name: 'Close profile editor' }).click();
   await page.getByRole('button', { name: 'Client profiles', exact: true }).click();
 
+  // The Claude the user already had (macOS): offered only once there is one, and never changed in any way.
+  if (mac) {
+    const snapshot = () => page.evaluate(() => window.hatstand.request('snapshot'));
+    const ask = (action, payload) =>
+      page.evaluate(([a, p]) => window.hatstand.request(a, p), [action, payload]);
+    const ownRoot = path.join(root, 'existing');
+    const ownCode = path.join(ownRoot, 'code');
+    assert.equal((await snapshot()).existingClaude, 'none');
+    await page.getByRole('button', { name: 'Add profile' }).click();
+    assert.equal(await page.getByText('Keep the Claude I already use').count(), 0);
+    await page.getByRole('button', { name: 'Close profile editor' }).click();
+    if ((await snapshot()).installation) {
+      await fs.mkdir(path.join(ownRoot, 'desktop'), { recursive: true });
+      await fs.mkdir(ownCode, { recursive: true });
+      await fs.writeFile(path.join(ownRoot, 'desktop', 'Cookies'), 'signed in');
+      await fs.writeFile(path.join(ownRoot, 'desktop', 'claude_desktop_config.json'), '{"mcpServers":{}}');
+      await fs.writeFile(path.join(ownCode, 'settings.json'), '{"hooks":{}}', { mode: 0o600 });
+      await fs.writeFile(path.join(ownCode, '.claude.json'), '{}');
+      await fs.writeFile(path.join(ownCode, 'CLAUDE.md'), '# Mine\n');
+      /** Every file and folder there: contents, mode, inode and when it last changed. */
+      const everything = async () => {
+        const found = {};
+        for (const name of ['', ...(await fs.readdir(ownRoot, { recursive: true }))].sort()) {
+          const entry = path.join(ownRoot, name);
+          const info = await fs.lstat(entry);
+          found[name] = [info.mode, info.ino, info.mtimeMs, info.ctimeMs];
+          if (info.isFile()) found[name].push(await fs.readFile(entry, 'utf8'));
+        }
+        return found;
+      };
+      const before = await everything();
+      const untouched = async (after) => {
+        await ask('refresh');
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        assert.deepEqual(await everything(), before, `the user's own Claude changed after: ${after}`);
+      };
+      await ask('refresh');
+      await page.getByRole('button', { name: 'Add profile' }).click();
+      await page.getByText('Keep the Claude I already use').click();
+      await page.getByText('shows whether this Claude is open').waitFor();
+      assert.equal(await page.getByRole('button', { name: 'Hear it' }).count(), 0);
+      await page.getByLabel('Profile name', { exact: true }).fill('My own Claude');
+      await page.screenshot({ path: path.join(screenshotFolder, 'existing-claude.png') });
+      await page.getByRole('button', { name: 'Add profile', exact: true }).last().click();
+      await page.getByText('Profile added. It’s the Claude you already use.').waitFor();
+      const kept = (await snapshot()).profiles.find((p) => p.existing);
+      const id = kept.id;
+      assert.equal(kept.name, 'My own Claude');
+      await untouched('adding it');
+      await assert.rejects(ask('adoptExisting', { name: 'Again' }), /already has it/);
+      for (const [action, payload] of [
+        ['brain', { id, enabled: true }],
+        ['resetVault', { id }],
+        ['leaveVault', { id }],
+        ['openVault', { id }],
+        ['saveTemplate', { id, name: 'Tool', text: 'x' }],
+        ['sessionReply', { id, session: 'abc', text: 'x' }],
+      ])
+        await assert.rejects(ask(action, payload), /never changes the Claude you already had/, action);
+      // This is a test run, so the real Claude of whoever runs it stays out of reach.
+      await assert.rejects(ask('launch', { id }), /Tests never open the real Claude/);
+      await untouched('refused requests');
+      // Not even a saved choice from elsewhere turns its notes on.
+      const brains = path.join(root, 'second-brain.json');
+      const saved = JSON.parse(await fs.readFile(brains, 'utf8').catch(() => '{}'));
+      const vault = path.join(root, 'never');
+      await fs.writeFile(brains, JSON.stringify({ ...saved, [id]: { enabled: true, vault } }));
+      await untouched('a saved second brain');
+      await assert.rejects(fs.access(vault));
+      await fs.writeFile(brains, JSON.stringify(saved));
+      const { settings } = await snapshot();
+      for (const pets of [false, true]) {
+        await ask('settings', { ...settings, pets });
+        await untouched(`pets ${pets}`);
+      }
+      assert.equal((await snapshot()).profiles.find((p) => p.existing)?.id, id);
+      await page.getByRole('button', { name: 'Client profiles', exact: true }).click();
+      await page.getByRole('button', { name: 'Actions for My own Claude', exact: true }).click();
+      assert.equal(await page.getByRole('menuitem', { name: 'Second brain' }).count(), 0);
+      await page.keyboard.press('Escape');
+      await page.locator('.profile-row', { hasText: 'My own Claude' }).locator('.profile-status').click();
+      await page.getByText('Your own, where it always was').waitFor();
+      await page
+        .getByText(/Hatstand leaves those alone/)
+        .first()
+        .waitFor();
+      await page.screenshot({ path: path.join(screenshotFolder, 'existing-profile.png') });
+      await ask('archive', { id, archived: true });
+      await untouched('archiving');
+      await ask('archive', { id, archived: false });
+      await instance.evaluate(({ dialog, shell }) => {
+        globalThis.trashed = [];
+        shell.trashItem = async (file) => void globalThis.trashed.push(file);
+        dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: true });
+      });
+      await ask('removeChanges');
+      await untouched('Remove Hatstand’s changes');
+      await ask('settings', { ...settings, pets: true });
+      // Even with the trash box answered yes, removing it reaches nothing of the user's.
+      await ask('remove', { id });
+      await untouched('removing it');
+      assert.deepEqual(await instance.evaluate(() => globalThis.trashed), []);
+      assert.equal((await snapshot()).existingClaude, 'available');
+      await instance.evaluate(({ dialog }) => {
+        dialog.showMessageBox = globalThis.realMessageBox;
+      });
+      await fs.rm(ownRoot, { recursive: true });
+      await ask('refresh');
+    }
+    await page.getByRole('button', { name: 'Client profiles', exact: true }).click();
+  }
+
   // Actions menu is keyboard operable.
   await page.getByRole('button', { name: 'Actions for Acorn & Co.', exact: true }).click();
   assert.equal(

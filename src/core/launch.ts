@@ -38,17 +38,21 @@ export function launchEnvironment(
   source: NodeJS.ProcessEnv,
   desktop: string,
   code: string,
+  existing = false,
 ): NodeJS.ProcessEnv {
   // Do not inject shell API credentials or developer endpoints into client sessions.
   const env = Object.fromEntries(
     Object.entries(source).filter(([key]) => !/^(CLAUDE_|ANTHROPIC_|ELECTRON_|NODE_OPTIONS$)/i.test(key)),
   );
+  if (existing) return env;
   return { ...env, CLAUDE_USER_DATA_DIR: desktop, CLAUDE_CONFIG_DIR: code };
 }
-export function launchArguments(desktop: string): string[] {
+export function launchArguments(desktop: string, existing = false): string[] {
   // A unique inert argument prevents Claude's second-instance argv deduplication
   // from swallowing a subsequent explicit Focus action.
-  return [`--user-data-dir=${desktop}`, `--hatstand-activation=${randomUUID()}`];
+  const activation = `--hatstand-activation=${randomUUID()}`;
+  // The user's own Claude starts without the switch, as from the Dock: with it, it would behave differently.
+  return existing ? [activation] : [`--user-data-dir=${desktop}`, activation];
 }
 
 // Windows command-line quoting, sufficient for exact argument matching. No execution.
@@ -94,13 +98,20 @@ export interface ProcessObservation {
   platform?: 'darwin';
   arguments?: string[];
 }
-export function ownsProcess(process: ProcessObservation, executable: string, desktop: string): boolean {
+/** `existing`: the user's own Claude also owns a process started without a data folder, as from the Dock. */
+export function ownsProcess(
+  process: ProcessObservation,
+  executable: string,
+  desktop: string,
+  existing = false,
+): boolean {
   if (!Number.isSafeInteger(process.pid) || process.pid <= 0 || !process.createdAt) return false;
   if (process.platform === 'darwin') {
     if (!sameMacPath(process.executable, executable)) return false;
     const args = process.arguments?.slice(1);
     if (!args || args.some((arg) => arg.startsWith('--type='))) return false;
     const dirs = args.filter((arg) => arg.startsWith('--user-data-dir='));
+    if (existing && !dirs.length) return true;
     return dirs.length === 1 && sameMacPath(dirs[0].slice('--user-data-dir='.length), desktop);
   }
   const same = (a: string, b: string) =>

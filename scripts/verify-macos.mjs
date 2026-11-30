@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { closeOwnedProcess, listClaudeProcesses, launchClaude } from '../src/core/macos.ts';
+import { ownsProcess } from '../src/core/launch.ts';
 
 if (process.platform !== 'darwin') throw new Error('Run this native check on macOS.');
 const execute = promisify(execFile);
@@ -69,6 +70,41 @@ try {
   const remaining = (await listClaudeProcesses()).find((p) => p.pid === b);
   await closeOwnedProcess(installation, second, remaining, true);
   await waitFor(async () => !(await listClaudeProcesses()).some((p) => p.pid === b));
+  // The Claude the user already had: started without a data folder, and out of reach of every other profile.
+  const own = path.join(root, 'Claude');
+  const plain = await launchClaude(installation, own, path.join(root, '.claude'), true);
+  children.push(plain);
+  const c = await launchClaude(installation, first, path.join(root, 'code-a'));
+  children.push(c);
+  await waitFor(async () => {
+    observations = (await listClaudeProcesses()).filter((p) => [plain, c].includes(p.pid));
+    return observations.length === 2;
+  });
+  const dock = observations.find((p) => p.pid === plain);
+  const client = observations.find((p) => p.pid === c);
+  assert.ok(!dock.arguments.some((arg) => arg.startsWith('--user-data-dir=')));
+  assert.ok(ownsProcess(dock, executable, own, true) && !ownsProcess(dock, executable, first));
+  assert.ok(!ownsProcess(client, executable, own, true));
+  // Even with the JavaScript check skipped, the native helper refuses to let one reach the other.
+  const helper = path.resolve('resources/bin/hatstand-macos');
+  for (const [target, directory] of [
+    [dock, first],
+    [dock, own],
+    [client, `existing:${own}`],
+  ])
+    await assert.rejects(
+      execute(helper, ['force-close', String(target.pid), target.createdAt, executable, directory]),
+      /process changed/,
+    );
+  for (const pid of [plain, c]) assert.doesNotThrow(() => process.kill(pid, 0));
+  await closeOwnedProcess(installation, own, dock, false, true);
+  await waitFor(async () => !(await listClaudeProcesses()).some((p) => p.pid === plain));
+  assert.doesNotThrow(() => process.kill(c, 0), 'closing the user’s Claude must leave the profile alive');
+  await closeOwnedProcess(installation, first, client, true);
+  await waitFor(async () => !(await listClaudeProcesses()).some((p) => p.pid === c));
+  console.log(
+    'Existing Claude checks passed: starts without a data folder, closes alone, and no profile can reach it.',
+  );
   console.log(
     'Native checks passed: exact argv with spaces, simultaneous profiles, stale PID identity rejection, wrong-path rejection, graceful close, force close, and sibling isolation.',
   );
