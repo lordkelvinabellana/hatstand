@@ -105,6 +105,8 @@ func openAsApp(_ executable: String, _ arguments: [String]) -> Int32? {
     let configuration = NSWorkspace.OpenConfiguration()
     configuration.createsNewApplicationInstance = true
     configuration.addsToRecentItems = false
+    // A refusal falls back to spawning, so macOS must not show its own error for it.
+    configuration.promptsUserIfNeeded = false
     configuration.arguments = arguments
     configuration.environment = ProcessInfo.processInfo.environment
     let done = DispatchSemaphore(value: 0)
