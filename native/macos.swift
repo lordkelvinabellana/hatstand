@@ -90,6 +90,12 @@ if args.count >= 3 && args[1] == "launch" {
     let status = posix_spawn(&pid, args[2], &actions, &attributes, argv, environ)
     guard status == 0 else { fail("Could not start Claude: \(String(cString: strerror(status))).") }
     print(pid)
+} else if args.count == 2 && args[1] == "notch" {
+    // The camera housing is what the two top areas leave between them. Top-left origin, as Electron counts.
+    let found = NSScreen.screens.first { $0.safeAreaInsets.top > 0 && $0.auxiliaryTopLeftArea != nil && $0.auxiliaryTopRightArea != nil }
+    if let screen = found, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea, let main = NSScreen.screens.first {
+        print("{\"x\":\(left.maxX),\"y\":\(main.frame.maxY - screen.frame.maxY),\"width\":\(right.minX - left.maxX),\"height\":\(screen.safeAreaInsets.top)}")
+    } else { print("null") }
 } else if args.count == 2 && args[1] == "list" {
     let count = proc_listallpids(nil, 0)
     guard count > 0 else { fail("Could not enumerate processes.") }
