@@ -1,6 +1,6 @@
 import { crc32, deflateSync } from 'node:zlib';
 import { type Badge, type Mood, type RGBA, speciesNames } from './sprites.ts';
-import { shellQuote, withoutHooks } from './vault.ts';
+import { shellQuote, withGroup, withoutHooks } from './vault.ts';
 
 export { type Badge, drawPet, type Mood, speciesNames } from './sprites.ts';
 
@@ -342,8 +342,8 @@ export function withPetHooks(settings: Record<string, unknown>, script: string):
   for (const [event, groups] of Object.entries(existing))
     hooks[event] = Array.isArray(groups) ? withoutHooks(groups, isPet) : groups;
   for (const [event, matcher, state] of wanted) {
-    hooks[event] ??= [];
-    hooks[event].push({ ...(matcher ? { matcher } : {}), hooks: [run(state)] });
+    const group = { ...(matcher ? { matcher } : {}), hooks: [run(state)] };
+    hooks[event] = withGroup(existing[event] ?? [], isPet, group);
   }
   return { ...settings, hooks };
 }

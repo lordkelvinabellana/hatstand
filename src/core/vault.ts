@@ -1,6 +1,7 @@
 import * as fs from 'node:fs/promises';
 import { writeFileAtomic } from './files.ts';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 /**
  * Wires a profile's Claude Code to its own second-brain vault: seeds the vault, adds the capture
@@ -267,6 +268,17 @@ export const withoutHooks = (groups: unknown[], ours: (command: string) => boole
     return kept.length ? [{ ...(group as object), hooks: kept }] : [];
   });
 
+/** An event's groups with `group` as the only one of `ours`: left where it already is, or else added at the end. */
+export function withGroup(groups: unknown[], ours: (command: string) => boolean, group: object) {
+  const at = groups.findIndex((other) => isDeepStrictEqual(other, group));
+  if (at < 0) return [...withoutHooks(groups, ours), group];
+  return [
+    ...withoutHooks(groups.slice(0, at), ours),
+    groups[at],
+    ...withoutHooks(groups.slice(at + 1), ours),
+  ];
+}
+
 // A whole command as `captureCommand` writes it, wherever Hatstand ran from. Anything added to it is the user's.
 const captureHook =
   /^ELECTRON_RUN_AS_NODE=1 '(?:[^']|'\\'')*' '(?:[^']|'\\'')*[/\\]capture\.cjs'(?: --[a-z]+(?: '(?:[^']|'\\'')*')?)*$/;
@@ -283,20 +295,23 @@ export function withBrainHooks(
   settings: Record<string, unknown>,
   command: string | null,
 ): Record<string, unknown> {
+  const isCapture = (text: string) => captureHook.test(text);
+  const existing = (settings.hooks ?? {}) as Record<string, unknown>;
   const hooks: Record<string, unknown> = {};
-  for (const [event, groups] of Object.entries((settings.hooks ?? {}) as Record<string, unknown>)) {
-    const kept = Array.isArray(groups) ? withoutHooks(groups, (c) => captureHook.test(c)) : groups;
-    // Drop events that only held our hooks, so turning off leaves the file as it was.
-    if (!Array.isArray(kept) || kept.length || !(groups as unknown[]).length) hooks[event] = kept;
-  }
+  for (const [event, groups] of Object.entries(existing))
+    hooks[event] = Array.isArray(groups) ? withoutHooks(groups, isCapture) : groups;
   if (command) {
     const add = (event: string, hook: Record<string, unknown>) => {
-      hooks[event] = [...((hooks[event] as unknown[]) ?? []), { hooks: [{ type: 'command', ...hook }] }];
+      const groups = (existing[event] as unknown[]) ?? [];
+      hooks[event] = withGroup(groups, isCapture, { hooks: [{ type: 'command', ...hook }] });
     };
     add('SessionStart', { command: `${command} --context`, timeout: 10 });
     add('Stop', { command, timeout: 30, async: true });
     add('SessionEnd', { command, timeout: 15 });
   }
+  // Drop events that only held our hooks, so turning off leaves the file as it was.
+  for (const [event, groups] of Object.entries(existing))
+    if (Array.isArray(groups) && groups.length && !(hooks[event] as unknown[]).length) delete hooks[event];
   const next = { ...settings, hooks };
   if (!Object.keys(hooks).length && !('hooks' in settings)) delete (next as { hooks?: unknown }).hooks;
   return next;

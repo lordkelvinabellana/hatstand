@@ -184,6 +184,50 @@ test('capture hooks are added once, keep other hooks, and come out cleanly', () 
   );
 });
 
+test('pet and capture hooks leave a settled settings.json as it is, whichever runs first', () => {
+  type Settings = Record<string, unknown> & { hooks: Record<string, unknown[]> };
+  const command = "ELECTRON_RUN_AS_NODE=1 '/app' '/data/capture.cjs'";
+  const pets = (settings: object) => withPetHooks({ ...settings }, '/data/pet-hook.sh') as Settings;
+  const brain = (settings: object) => withBrainHooks({ ...settings }, command) as Settings;
+  const text = (settings: object) => JSON.stringify(settings, null, 2);
+  const mine = { hooks: [{ type: 'command', command: 'my-own-hook.sh' }] };
+  // 0.3.0's pet hook and an older capture command, between a person's own.
+  const old = {
+    hooks: {
+      Stop: [
+        mine,
+        {
+          hooks: [{ type: 'command', command: '/bin/sh "/data/pet-hook.sh" done', timeout: 5, async: true }],
+        },
+        { hooks: [{ type: 'command', command: `${command} --vault '/old'`, timeout: 30, async: true }] },
+        { matcher: 'x', ...mine },
+      ],
+      PreCompact: [],
+    },
+    model: 'x',
+  };
+  for (const [first, second] of [
+    [pets, brain],
+    [brain, pets],
+  ])
+    for (const start of [{}, old]) {
+      const settled = second(first(start));
+      const { Stop } = settled.hooks;
+      assert.equal(Stop.length, start === old ? 4 : 2);
+      assert.deepEqual(settled.hooks.PreCompact, start === old ? [] : undefined);
+      // A group added after Hatstand's, and one of Hatstand's saved with its keys in another order.
+      Stop.push(mine);
+      Stop[Stop.length - 2] = { hooks: [{ async: true, ...(Stop.at(-2) as typeof mine).hooks[0] }] };
+      assert.equal(text(pets(settled)), text(settled));
+      assert.equal(text(brain(settled)), text(settled));
+      // Old and second copies go, before and after the right one, which stays where it is.
+      settled.hooks.Stop = [...old.hooks.Stop, ...Stop, ...Stop];
+      const own = [mine, { matcher: 'x', ...mine }];
+      const again = start === old ? [...own, mine] : [mine];
+      assert.deepEqual(second(first(settled)).hooks.Stop, [...own, ...Stop, ...again]);
+    }
+});
+
 test('the CLAUDE.md block is replaced in place and removed without touching other text', () => {
   const block = brainBlock('/v', 'cmd');
   const mine = '# My rules\n\nBe brief.\n';
