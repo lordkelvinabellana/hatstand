@@ -9,6 +9,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Changed
 
+- **Pets use less battery.** A pet is redrawn only when its picture changes, animates at a third of the speed on battery and stops while the screen is locked. Hatstand reads a burst of session changes once, and no longer reads sessions (or their transcripts) last heard from over 12 hours ago.
 - **Pets open their panel on click only.** Hovering no longer opens it: a panel that opened on hover could take a click meant for the app underneath and jump to a conversation. Click the pet again, or anywhere else, to close it.
 - **The check means everything is finished.** A pet now shows working while any session is still working, even if another one finished. Two or more working sessions show their count in the bubble, and a green corner dot says one already finished. The panel header counts sessions by state.
 - The second brain's capture script now writes through a uniquely named temporary file, so two hooks finishing together no longer collide.
