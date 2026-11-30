@@ -35,7 +35,7 @@ test('the capture command carries the backup folder only when one is set', () =>
 test('removing pet hooks keeps the user’s own hooks and drops emptied events', () => {
   const mine = { hooks: [{ type: 'command', command: 'echo mine' }] };
   const withPets = withPetHooks({ hooks: { Stop: [mine] }, model: 'x' }, '/data/pet-hook.sh');
-  const clean = withoutPetHooks(withPets);
+  const clean = withoutPetHooks(withPets, '/data/pet-hook.sh');
   assert.deepEqual(clean, { hooks: { Stop: [mine] }, model: 'x' });
-  assert.deepEqual(withoutPetHooks(withPetHooks({}, '/data/pet-hook.sh')), {});
+  assert.deepEqual(withoutPetHooks(withPetHooks({}, '/data/pet-hook.sh'), '/data/pet-hook.sh'), {});
 });

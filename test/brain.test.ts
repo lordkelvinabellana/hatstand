@@ -141,6 +141,30 @@ test('the hook command runs through sh with awkward paths and names', {
   assert.match(note, /O'Brien & Co – Fix the invoice flow \(feedface\)/);
 });
 
+test('only single hooks that run Hatstand’s own capture script are replaced or removed', () => {
+  const command = captureCommand('/Apps/H.app/Hatstand', '/data/second-brain/capture.cjs', '/v', "O'Brien");
+  const on = withBrainHooks({}, command) as { hooks: Record<string, { hooks: unknown[] }[]> };
+  const [ours] = on.hooks.Stop;
+  const mine = [
+    { type: 'command', command: 'my-own-hook.sh', timeout: 9 },
+    { type: 'command', command: 'node /me/my-capture.cjs' },
+    { type: 'command', command: 'node /me/capture.cjs' },
+    { type: 'command', command: `${command}; my-own-hook.sh` },
+    { type: 'prompt', prompt: 'Did capture.cjs run?' },
+  ];
+  on.hooks.Stop = [{ hooks: [mine[0], ...ours.hooks, ...mine.slice(1)] }, { hooks: [] }];
+  const kept = [{ hooks: mine }, { hooks: [] }];
+  const again = withBrainHooks(on, command);
+  assert.deepEqual((again.hooks as typeof on.hooks).Stop, [...kept, ours]);
+  assert.deepEqual(withBrainHooks(again, null), { hooks: { Stop: kept } });
+  // Earlier versions and other places Hatstand ran from: replaced, not doubled.
+  for (const old of [
+    captureCommand('/Volumes/Old/Hatstand', '/data/second-brain/capture.cjs', "/it's", 'Kam', '/backup $1'),
+    captureCommand('C:\\Apps\\Hatstand.exe', 'C:\\Data\\second-brain\\capture.cjs', 'D:\\v', 'Kam'),
+  ])
+    assert.deepEqual(withBrainHooks(withBrainHooks({}, old), command), withBrainHooks({}, command));
+});
+
 test('capture hooks are added once, keep other hooks, and come out cleanly', () => {
   const pets = withPetHooks({ model: 'x' }, '/data/pet-hook.sh');
   const on = withBrainHooks(pets, "ELECTRON_RUN_AS_NODE=1 '/app' '/data/capture.cjs'");

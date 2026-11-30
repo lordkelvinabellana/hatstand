@@ -1,5 +1,6 @@
 import { crc32, deflateSync } from 'node:zlib';
 import { type Badge, type Mood, type RGBA, speciesNames } from './sprites.ts';
+import { shellQuote, withoutHooks } from './vault.ts';
 
 export { type Badge, drawPet, type Mood, speciesNames } from './sprites.ts';
 
@@ -306,11 +307,23 @@ if [ "$1" = end ]; then rm -f "$dir/$sid.json"; exit 0; fi
 printf '{"state":"%s","at":%s000,"transcript":"%s","host":"%s"}\\n' "$1" "$(date +%s)" "$log" "$host" > "$dir/$sid.tmp" && mv -f "$dir/$sid.tmp" "$dir/$sid.json"
 `;
 
+const petCommand = (script: string, state: string) => `/bin/sh ${shellQuote(script)} ${state}`;
+
+/** Recognises the commands Hatstand writes for `script`, the "…" quoting it used before, and a moved data folder's. */
+function isPetHook(script: string) {
+  const own = ['working', 'ask', 'done', 'end'].flatMap((state) => [
+    petCommand(script, state),
+    `/bin/sh "${script}" ${state}`,
+  ]);
+  const moved = /^\/bin\/sh (["'])[^"']*\/HatstandData\/pet-hook\.sh\1 (working|ask|done|end)$/;
+  return (command: string) => own.includes(command) || moved.test(command);
+}
+
 /** Returns `settings` with the pet hooks added (replacing any earlier pet hooks), leaving other hooks alone. */
 export function withPetHooks(settings: Record<string, unknown>, script: string): Record<string, unknown> {
   const run = (state: string) => ({
     type: 'command',
-    command: `/bin/sh "${script}" ${state}`,
+    command: petCommand(script, state),
     timeout: 5,
     async: true,
   });
@@ -323,12 +336,11 @@ export function withPetHooks(settings: Record<string, unknown>, script: string):
     ['Stop', undefined, 'done'],
     ['SessionEnd', undefined, 'end'],
   ];
-  const isPet = (group: unknown) =>
-    JSON.stringify((group as { hooks?: unknown })?.hooks ?? '').includes('pet-hook.sh');
+  const isPet = isPetHook(script);
   const hooks: Record<string, unknown[]> = {};
   const existing = (settings.hooks ?? {}) as Record<string, unknown[]>;
   for (const [event, groups] of Object.entries(existing))
-    hooks[event] = Array.isArray(groups) ? groups.filter((g) => !isPet(g)) : groups;
+    hooks[event] = Array.isArray(groups) ? withoutHooks(groups, isPet) : groups;
   for (const [event, matcher, state] of wanted) {
     hooks[event] ??= [];
     hooks[event].push({ ...(matcher ? { matcher } : {}), hooks: [run(state)] });
@@ -337,16 +349,15 @@ export function withPetHooks(settings: Record<string, unknown>, script: string):
 }
 
 /** Returns `settings` without Hatstand's pet hooks; other hooks are kept and emptied events dropped. */
-export function withoutPetHooks(settings: Record<string, unknown>): Record<string, unknown> {
+export function withoutPetHooks(settings: Record<string, unknown>, script: string): Record<string, unknown> {
+  const isPet = isPetHook(script);
   const hooks: Record<string, unknown> = {};
   for (const [event, groups] of Object.entries((settings.hooks ?? {}) as Record<string, unknown>)) {
     if (!Array.isArray(groups)) {
       hooks[event] = groups;
       continue;
     }
-    const kept = groups.filter(
-      (g) => !JSON.stringify((g as { hooks?: unknown })?.hooks ?? '').includes('pet-hook.sh'),
-    );
+    const kept = withoutHooks(groups, isPet);
     if (kept.length || !groups.length) hooks[event] = kept;
   }
   const next = { ...settings, hooks };

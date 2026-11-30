@@ -9,7 +9,6 @@ import path from 'node:path';
  */
 export const BLOCK_START = '<!-- hatstand:second-brain:start -->';
 export const BLOCK_END = '<!-- hatstand:second-brain:end -->';
-const OURS = 'capture.cjs';
 /** A capture script the user wired up themselves (the original Python second brain). */
 const EXTERNAL = 'capture.py';
 
@@ -258,6 +257,20 @@ export function withRecallServer(
 const mentions = (group: unknown, text: string) =>
   JSON.stringify((group as { hooks?: unknown })?.hooks ?? '').includes(text);
 
+/** Takes the single hooks whose command is `ours` out of an event's groups; a group goes only if that empties it. */
+export const withoutHooks = (groups: unknown[], ours: (command: string) => boolean) =>
+  groups.flatMap((group) => {
+    const all = (group as { hooks?: unknown } | null)?.hooks;
+    if (!Array.isArray(all)) return [group];
+    const kept = all.filter((hook) => !ours(String(hook?.command)));
+    if (kept.length === all.length) return [group];
+    return kept.length ? [{ ...(group as object), hooks: kept }] : [];
+  });
+
+// A whole command as `captureCommand` writes it, wherever Hatstand ran from. Anything added to it is the user's.
+const captureHook =
+  /^ELECTRON_RUN_AS_NODE=1 '(?:[^']|'\\'')*' '(?:[^']|'\\'')*[/\\]capture\.cjs'(?: --[a-z]+(?: '(?:[^']|'\\'')*')?)*$/;
+
 /** The profile already runs its own capture.py hooks; Hatstand leaves those profiles alone. */
 export function hasExternalCapture(settings: Record<string, unknown>) {
   return Object.values((settings.hooks ?? {}) as Record<string, unknown>).some(
@@ -272,7 +285,7 @@ export function withBrainHooks(
 ): Record<string, unknown> {
   const hooks: Record<string, unknown> = {};
   for (const [event, groups] of Object.entries((settings.hooks ?? {}) as Record<string, unknown>)) {
-    const kept = Array.isArray(groups) ? groups.filter((g) => !mentions(g, OURS)) : groups;
+    const kept = Array.isArray(groups) ? withoutHooks(groups, (c) => captureHook.test(c)) : groups;
     // Drop events that only held our hooks, so turning off leaves the file as it was.
     if (!Array.isArray(kept) || kept.length || !(groups as unknown[]).length) hooks[event] = kept;
   }

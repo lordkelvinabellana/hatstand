@@ -17,6 +17,7 @@ import {
   petSound,
   settledState,
   summarizeTranscript,
+  withoutPetHooks,
   withPetHooks,
 } from '../src/core/pets.ts';
 import { panelHtml } from '../src/main/panel.ts';
@@ -95,6 +96,58 @@ test('pet hooks are added once and leave other hooks alone', () => {
   assert.match(JSON.stringify(hooks.PreToolUse), /AskUserQuestion/);
 });
 
+test('only single hooks that run Hatstand’s own pet script are replaced or removed', () => {
+  const script = '/h/pet-hook.sh';
+  const settings = withPetHooks({}, script) as { hooks: Record<string, { hooks: unknown[] }[]> };
+  const command = (text: string) => ({ type: 'command', command: text, timeout: 9 });
+  const mine = [
+    command('my-own-hook.sh'),
+    command('/me/my-pet-hook.sh'),
+    command('/bin/sh "/me/pet-hook.sh" done'),
+    command('/bin/sh "/h/pet-hook.sh" done; my-own-hook.sh'),
+    command('echo /h/pet-hook.sh'),
+    { type: 'prompt', prompt: 'Did pet-hook.sh run?' },
+  ];
+  const [pet] = settings.hooks.Stop;
+  const ask = settings.hooks.PreToolUse[0];
+  const odd = [{ hooks: [] }, { note: 'pet-hook.sh' }, null];
+  settings.hooks.Stop = [
+    { hooks: [mine[0], ...pet.hooks, ...mine.slice(1)] },
+    ...odd,
+  ] as typeof settings.hooks.Stop;
+  settings.hooks.PreToolUse = [{ ...ask, hooks: [...ask.hooks, mine[1]] }];
+  const kept = [{ hooks: mine }, ...odd];
+  const again = withPetHooks(settings, script);
+  const hooks = again.hooks as Record<string, unknown[]>;
+  assert.deepEqual(hooks.Stop, [...kept, pet]);
+  assert.deepEqual(hooks.PreToolUse, [{ ...ask, hooks: [mine[1]] }, ask]);
+  assert.deepEqual(withPetHooks(again, script), again);
+  assert.deepEqual(withoutPetHooks(again, script), {
+    hooks: { Stop: kept, PreToolUse: [{ ...ask, hooks: [mine[1]] }] },
+  });
+});
+
+test('pet hooks from 0.3.0 and from a moved data folder are replaced, not doubled', () => {
+  for (const script of [
+    '/a b/pet-hook.sh',
+    '/a$b`c/pet-hook.sh',
+    '/a"b/pet-hook.sh',
+    "/O'Brien/pet-hook.sh",
+  ]) {
+    const fresh = withPetHooks({}, script);
+    const wrote = (file: string, states: string[]) =>
+      states.map((state) => ({
+        hooks: [{ type: 'command', command: `/bin/sh "${file}" ${state}`, timeout: 5, async: true }],
+      }));
+    const old = { hooks: { Stop: wrote(script, ['working', 'ask', 'done', 'end']) } };
+    assert.deepEqual(withPetHooks(old, script), fresh);
+    assert.deepEqual(withoutPetHooks(old, script), {});
+    const moved = '/Users/old name/Library/Application Support/HatstandData/pet-hook.sh';
+    assert.deepEqual(withPetHooks({ hooks: { Stop: wrote(moved, ['done']) } }, script), fresh);
+    assert.deepEqual(withoutPetHooks(withPetHooks({}, moved), script), {});
+  }
+});
+
 // Pets are macOS only; Windows has no /bin/sh to run the hook.
 test('the hook script records and clears a session in the profile pet folder', {
   skip: process.platform === 'win32',
@@ -112,6 +165,24 @@ test('the hook script records and clears a session in the profile pet folder', {
   assert.deepEqual(await fs.readdir(path.join(root, 'profile', 'pet')), ['abc-1.json']);
   run('end', '{"session_id":"abc-1"}');
   assert.deepEqual(await fs.readdir(path.join(root, 'profile', 'pet')), []);
+});
+
+test('the pet hook command runs from a folder whose name the shell would expand', {
+  skip: process.platform === 'win32',
+}, async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'hatstand $HOME `touch x` "q" it\'s-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const script = path.join(root, 'pet-hook.sh');
+  await fs.writeFile(script, hookScript);
+  const { Stop } = withPetHooks({}, script).hooks as Record<string, { hooks: { command: string }[] }[]>;
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: path.join(root, 'profile', 'code') };
+  execFileSync('/bin/sh', ['-c', Stop[0].hooks[0].command], {
+    cwd: root,
+    env,
+    input: '{"session_id":"abc"}',
+  });
+  assert.deepEqual(await fs.readdir(path.join(root, 'profile', 'pet')), ['abc.json']);
+  assert.deepEqual((await fs.readdir(root)).sort(), ['pet-hook.sh', 'profile']);
 });
 
 test('pets render as PNGs and sounds as WAVs', () => {
