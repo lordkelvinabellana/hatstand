@@ -83,6 +83,8 @@ export function mergeProfiles(
   local: Profile[],
   tombstones: Record<string, string>,
   remoteRows: SyncRow[],
+  /** The profile that keeps this computer's own Claude: it means nothing on another one, so it never syncs. */
+  own = '',
 ): SyncResult {
   const remote = new Map(remoteRows.map((row) => [row.id, row]));
   const localById = new Map(local.map((p, index) => [p.id, { profile: p, index }]));
@@ -92,6 +94,10 @@ export function mergeProfiles(
   const removed: string[] = [];
   for (const id of ids) {
     const mine = localById.get(id);
+    if (id === own) {
+      if (mine) kept.push({ profile: mine.profile, order: mine.index });
+      continue;
+    }
     const theirs = remote.get(id);
     const deletedAt = tombstones[id];
     const mineAt = mine ? mine.profile.updatedAt : deletedAt;

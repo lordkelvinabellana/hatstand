@@ -2,6 +2,7 @@ import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import { net, safeStorage } from 'electron';
 import type { Settings } from '../core/settings.ts';
+import { readExisting } from '../core/existing.ts';
 import type { ProfileStore } from '../core/store.ts';
 import {
   mergeProfiles,
@@ -134,7 +135,7 @@ export class ProfileSync {
       const remote = await client.pull(token);
       const markers = await readTombstones(this.root);
       const local = (await this.store.load()).profiles;
-      const result = mergeProfiles(local, markers, remote);
+      const result = mergeProfiles(local, markers, remote, await readExisting(this.root));
       if (JSON.stringify(result.profiles) !== JSON.stringify(local)) {
         // Removed profiles keep their data on disk, exactly like removing one in Hatstand.
         await this.store.replaceAll(result.profiles);

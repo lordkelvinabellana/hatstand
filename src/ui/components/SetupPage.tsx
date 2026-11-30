@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ArrowUpRight, Check, ShieldCheck } from 'lucide-react';
+import { ExistingChoice } from './ExistingClaude.tsx';
 import { HatMark } from './HatMark.tsx';
 import type { Color } from '../../core/profiles.ts';
 import type { Profile } from '../../core/profiles.ts';
@@ -13,12 +14,21 @@ export function SetupPage() {
   const [step, setStep] = useState(0);
   const [name, setName] = useState('');
   const [color, setColor] = useState<Color>('teal');
+  const available = data.existingClaude === 'available';
+  const [keepChoice, setKeep] = useState(true);
+  const keep = available && keepChoice;
 
   async function finish(launch: boolean) {
     try {
-      const profile = (await run('create', { name, icon: initials(name), color, pet: 'cat' })) as Profile;
+      const input = { name, icon: initials(name), color, pet: 'cat' };
+      const profile = (await run(keep ? 'adoptExisting' : 'create', input)) as Profile;
       await run('completeSetup');
-      if (launch) await run('launch', { id: profile.id }, 'Sign in inside the Claude window that opened.');
+      if (launch)
+        await run(
+          'launch',
+          { id: profile.id },
+          keep ? undefined : 'Sign in inside the Claude window that opened.',
+        );
     } catch {}
   }
 
@@ -35,7 +45,7 @@ export function SetupPage() {
           {steps.map((label, index) => (
             <li key={label} className={index === step ? 'current' : index < step ? 'done' : ''}>
               <span>{index < step ? <Check size={13} /> : index + 1}</span>
-              {label}
+              {available && index === 2 ? 'First profile' : label}
             </li>
           ))}
         </ol>
@@ -151,15 +161,16 @@ export function SetupPage() {
               void finish(true);
             }}
           >
-            <h1>Add your first client.</h1>
+            <h1>{available ? 'Add your first profile.' : 'Add your first client.'}</h1>
             <p>You can add more clients, colors, and shortcuts later.</p>
+            {available && <ExistingChoice keep={keep} onKeep={setKeep} />}
             <label className="stacked-label">
-              Client name
+              {keep ? 'Profile name' : 'Client name'}
               <input
                 required
                 maxLength={80}
                 value={name}
-                placeholder="e.g. North Studio"
+                placeholder={keep ? 'e.g. Personal' : 'e.g. North Studio'}
                 onChange={(e) => setName(e.target.value)}
               />
             </label>
@@ -192,14 +203,14 @@ export function SetupPage() {
                   disabled={!!pending || !name.trim()}
                   onClick={() => void finish(false)}
                 >
-                  Create without launching
+                  {keep ? 'Add without opening' : 'Create without launching'}
                 </button>
                 <button
                   type="submit"
                   className="primary"
                   disabled={!!pending || !name.trim() || !data.installation}
                 >
-                  Create and launch
+                  {keep ? 'Add and open' : 'Create and launch'}
                 </button>
               </span>
             </div>

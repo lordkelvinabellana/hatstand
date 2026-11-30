@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Controller } from '../core/controller.ts';
+import { readExisting } from '../core/existing.ts';
 import { ensurePlainDirectory } from '../core/launch.ts';
 import { dataRoot, legacyDataRoot, migrateLegacyData } from '../core/paths.ts';
 import { runClaude } from '../core/claude-run.ts';
@@ -61,15 +62,31 @@ async function log(action: string, id?: string) {
 const controller = new Controller({
   root,
   store,
-  listProcesses: listClaudeProcesses,
+  // Tests must never see, focus or close the real Claude of whoever runs them.
+  listProcesses: async () =>
+    (await listClaudeProcesses()).filter(
+      (p) => !testMode || p.arguments?.some((arg) => arg.startsWith('--user-data-dir=')) || !p.arguments,
+    ),
   // Tests can simulate a machine without Claude Desktop, as on CI runners.
   detectInstallation: (override) =>
     testMode && process.env.HATSTAND_TEST_NO_CLAUDE === '1'
       ? Promise.resolve(null)
       : detectInstallation(override),
-  launchProcess: launchClaude,
+  launchProcess: (installation, desktop, code, existing) =>
+    testMode && existing
+      ? Promise.reject(new Error('Tests never open the real Claude.'))
+      : launchClaude(installation, desktop, code, existing),
   closeProcess: closeOwnedProcess,
   ensureDirectory: ensurePlainDirectory,
+  existing:
+    process.platform !== 'darwin'
+      ? undefined
+      : testMode
+        ? { desktop: path.join(root, 'existing', 'desktop'), code: path.join(root, 'existing', 'code') }
+        : {
+            desktop: path.join(app.getPath('appData'), 'Claude'),
+            code: path.join(os.homedir(), '.claude'),
+          },
   log,
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now: Date.now,
@@ -100,7 +117,8 @@ async function openSession(id: string, session?: string) {
   const installation = controller.installation;
   if (session && installation && process.platform === 'darwin' && controller.owned(id)) {
     try {
-      if (await openClaudeUrl(installation, controller.directories(id).desktop, sessionLink(session))) return;
+      const { desktop, existing } = controller.directories(id);
+      if (await openClaudeUrl(installation, desktop, sessionLink(session), existing)) return;
     } catch (error) {
       reportError(error);
       return;
@@ -121,17 +139,17 @@ async function openInClaude(id: string, url: string): Promise<boolean> {
     return true;
   }
   const installation = controller.installation;
-  const { desktop } = controller.directories(id);
+  const { desktop, existing } = controller.directories(id);
   if (process.platform !== 'darwin' || !installation || !controller.owned(id)) {
     await controller.launch(id);
     return false;
   }
-  if (await openClaudeUrl(installation, desktop, url)) return true;
+  if (await openClaudeUrl(installation, desktop, url, existing)) return true;
   await controller.launch(id);
   // shortcut: a fixed wait for Claude to finish starting before the link; a readiness signal would be better.
   for (let i = 0; i < 20; i++) {
     await new Promise((resolve) => setTimeout(resolve, 1500));
-    if (i >= 2 && (await openClaudeUrl(installation, desktop, url).catch(() => false))) return true;
+    if (i >= 2 && (await openClaudeUrl(installation, desktop, url, existing).catch(() => false))) return true;
   }
   return false;
 }
@@ -331,6 +349,7 @@ async function start() {
   await fs.mkdir(root, { recursive: true });
   controller.settings = await readSettings(root);
   controller.bindings = await readBindings(root);
+  controller.existingProfile = await readExisting(root);
   const profiles = (await store.load()).profiles;
   nativeTheme.themeSource = controller.settings.theme;
   await controller.detect();

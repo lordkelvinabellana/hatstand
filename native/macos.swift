@@ -57,8 +57,7 @@ func observe(_ pid: Int32) -> Observation? {
         cursor += 1
     }
     guard let after = identity(pid), timestamp(before) == timestamp(after) else { return nil }
-    guard !arguments.contains(where: { $0.hasPrefix("--type=") }),
-          arguments.contains(where: { $0.hasPrefix("--user-data-dir=") }) else { return nil }
+    guard !arguments.contains(where: { $0.hasPrefix("--type=") }) else { return nil }
     return Observation(pid: pid, executable: executable, arguments: arguments,
                        commandLine: arguments.joined(separator: " "), createdAt: timestamp(after))
 }
@@ -106,7 +105,11 @@ if args.count >= 3 && args[1] == "launch" {
         fail("The process changed. Refresh and try again.")
     }
     let dirs = current.arguments.filter { $0.hasPrefix("--user-data-dir=") }
-    guard dirs.count == 1, canonical(String(dirs[0].dropFirst("--user-data-dir=".count))) == canonical(args[5]) else {
+    // "existing:" marks the user's own Claude, which may also run without a data folder (opened from the Dock).
+    let existing = args[5].hasPrefix("existing:")
+    let wanted = canonical(existing ? String(args[5].dropFirst("existing:".count)) : args[5])
+    guard (existing && dirs.isEmpty)
+            || (dirs.count == 1 && canonical(String(dirs[0].dropFirst("--user-data-dir=".count))) == wanted) else {
         fail("The process changed. Refresh and try again.")
     }
     if args[1] == "focus" || args[1] == "open-url" {

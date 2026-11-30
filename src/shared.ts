@@ -10,6 +10,8 @@ import type { SessionState, SessionSummary } from './core/pets.ts';
 export type { ProfileStatus };
 
 export interface ProfileView extends Profile {
+  /** Keeps the Claude the user already had, which Hatstand never changes. */
+  existing: boolean;
   status: ProfileStatus;
   message?: string;
   directory: string;
@@ -23,6 +25,8 @@ export interface Snapshot {
   platform: 'darwin' | 'win32';
   profiles: ProfileView[];
   settings: Settings;
+  /** The Claude the user already had: can be kept as a profile, already is one, or there is none to keep. */
+  existingClaude: 'none' | 'available' | 'adopted';
   installation: Installation | null;
   installationTested: boolean;
   /** The user marked the installed Claude version as working with Hatstand. */

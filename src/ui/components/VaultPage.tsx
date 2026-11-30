@@ -37,7 +37,9 @@ const quiet = new Set<Group>(['Sessions', 'Daily']);
 export function VaultPage(props: { open: string | null }) {
   const { data, openVault, openProfile, theme, run } = useApp();
   const vaults = vaultEntries(data.profiles);
-  const without = data.profiles.filter((p) => !p.archived && !p.brain.enabled && !p.brain.external);
+  const without = data.profiles.filter(
+    (p) => !p.archived && !p.existing && !p.brain.enabled && !p.brain.external,
+  );
   const [setup, setSetup] = useState<ProfileView | null>(null);
   const [share, setShare] = useState<VaultEntry | null>(null);
   const [importing, setImporting] = useState<{ vault: VaultEntry; preview: NotesPreview } | null>(null);
@@ -101,7 +103,7 @@ export function VaultPage(props: { open: string | null }) {
           </p>
         </div>
       </div>
-      {opened && !current && !opened.brain.external && (
+      {opened && !current && !opened.existing && !opened.brain.external && (
         <div className="banner warning">
           <span>{opened.name} has no second brain yet.</span>
           <button type="button" className="primary small" onClick={() => setSetup(opened)}>

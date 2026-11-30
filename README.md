@@ -18,11 +18,12 @@ Hatstand is a small, open-source Windows and macOS launcher for people who use C
 
 **Preview.** It has been tested on Windows 11 x64 with Claude Desktop (MSIX) 1.52386 and 2.110, but several behaviors are not yet verified. Read [what has and hasn't been tested](docs/COMPATIBILITY.md) before relying on it for client work.
 
-Hatstand starts Claude with a separate data folder for each profile by setting `CLAUDE_USER_DATA_DIR`. **Anthropic does not document this setting**, and a Claude update could change or remove it. If that happens, Hatstand shows the profile as failing to start. It does not touch your default Claude sign-in.
+Hatstand starts Claude with a separate data folder for each profile by passing `--user-data-dir` (and setting `CLAUDE_USER_DATA_DIR`, which recent signed Mac builds of Claude ignore). **Anthropic does not document this**, and a Claude update could change or remove it. If that happens, Hatstand shows the profile as failing to start. It never changes your default Claude, even when you keep it as a profile.
 
 ## Features
 
 - **One profile per client**: name, color, a pixel pet (or initials) as its picture, and an optional account label you enter yourself.
+- **Keep the Claude you already use** (macOS): add it as a profile without signing in again. Hatstand opens, focuses and closes it, and never changes anything in it, so session details on its pet and the second brain are for separate profiles only. **Close all** leaves it open.
 - **Launch or focus** a client's Claude window, or **open several at once**.
 - **Status you can trust**: shows whether that profile's Claude process is running. It never claims an account is signed in, and only reports a task as finished when Claude Code itself says so (see [menu-bar pets](#menu-bar-pets-macos)).
 - **Menu-bar pets (macOS)**: one pet per client that shows working, needs input, or done, with its own sound, and a panel of that account's active sessions.
@@ -102,7 +103,9 @@ Preview builds are **not code-signed** yet, so Windows SmartScreen may warn abou
 
 ## Using Hatstand
 
-The first run walks you through three steps: finding Claude, what stays separate, and creating your first client. Then, for each client:
+The first run walks you through three steps: finding Claude, what stays separate, and creating your first profile.
+
+On a Mac that already has Claude, that first profile can simply be the Claude you use now, still signed in. Otherwise, or for another account:
 
 1. Choose **Add profile**, enter the client's name, and pick a color.
 2. Choose **Launch**. A new Claude window opens with an empty profile. **Sign in there**; Hatstand never sees your password.

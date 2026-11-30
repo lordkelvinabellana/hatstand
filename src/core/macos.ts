@@ -80,6 +80,8 @@ async function helper(args: string[], options: { cwd?: string; env?: NodeJS.Proc
     );
   }
 }
+/** How the helper is told which Claude to recheck; the prefix also accepts one started without a data folder. */
+const target = (desktop: string, existing: boolean) => (existing ? `existing:${desktop}` : desktop);
 export async function listClaudeProcesses(): Promise<ProcessObservation[]> {
   return JSON.parse(await helper(['list'])) as ProcessObservation[];
 }
@@ -87,32 +89,50 @@ export async function launchClaude(
   installation: Installation,
   desktop: string,
   code: string,
+  existing = false,
 ): Promise<number> {
-  const running = (await listClaudeProcesses()).find((p) => ownsProcess(p, installation.executable, desktop));
+  const running = (await listClaudeProcesses()).find((p) =>
+    ownsProcess(p, installation.executable, desktop, existing),
+  );
   if (running) {
-    await helper(['focus', String(running.pid), running.createdAt, installation.executable, desktop]);
+    await helper([
+      'focus',
+      String(running.pid),
+      running.createdAt,
+      installation.executable,
+      target(desktop, existing),
+    ]);
     return running.pid;
   }
   // The helper starts Claude as its own responsible process, so it keeps its own privacy grants.
   const pid = Number(
-    await helper(['launch', installation.executable, ...launchArguments(desktop)], {
+    await helper(['launch', installation.executable, ...launchArguments(desktop, existing)], {
       cwd: path.dirname(installation.executable),
-      env: launchEnvironment(process.env, desktop, code),
+      env: launchEnvironment(process.env, desktop, code, existing),
     }),
   );
   if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error('Could not start Claude.');
   return pid;
 }
-/** Opens a Claude Code session in the profile's own running Claude. False when that Claude isn't running. */
 /** Delivers a `claude://code/…` link to the profile's own running Claude; false when it isn't running. */
 export async function openClaudeUrl(
   installation: Installation,
   desktop: string,
   url: string,
+  existing = false,
 ): Promise<boolean> {
-  const running = (await listClaudeProcesses()).find((p) => ownsProcess(p, installation.executable, desktop));
+  const running = (await listClaudeProcesses()).find((p) =>
+    ownsProcess(p, installation.executable, desktop, existing),
+  );
   if (!running) return false;
-  await helper(['open-url', String(running.pid), running.createdAt, installation.executable, desktop, url]);
+  await helper([
+    'open-url',
+    String(running.pid),
+    running.createdAt,
+    installation.executable,
+    target(desktop, existing),
+    url,
+  ]);
   return true;
 }
 export async function closeOwnedProcess(
@@ -120,8 +140,9 @@ export async function closeOwnedProcess(
   desktop: string,
   expected: ProcessObservation,
   force: boolean,
+  existing = false,
 ): Promise<void> {
-  if (!ownsProcess(expected, installation.executable, desktop))
+  if (!ownsProcess(expected, installation.executable, desktop, existing))
     throw new Error('The process changed. Refresh and try again.');
   // The native helper rechecks PID, microsecond start time, executable and exact profile argument.
   await helper([
@@ -129,6 +150,6 @@ export async function closeOwnedProcess(
     String(expected.pid),
     expected.createdAt,
     installation.executable,
-    desktop,
+    target(desktop, existing),
   ]);
 }

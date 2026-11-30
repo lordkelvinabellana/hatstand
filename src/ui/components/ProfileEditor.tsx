@@ -5,6 +5,7 @@ import type { Color, ProfileInput } from '../../core/profiles.ts';
 import { voiceNames } from '../../core/voices.ts';
 import { speciesNames } from '../../core/sprites.ts';
 import { api, useApp } from '../api.ts';
+import { ExistingChoice } from './ExistingClaude.tsx';
 import { PetAvatar } from './PetAvatar.tsx';
 import { ShortcutInput } from './ShortcutInput.tsx';
 
@@ -56,13 +57,21 @@ export function ProfileEditor(props: { editing: string; onClose(): void }) {
     nameRef.current?.focus();
   }, []);
   const isNew = props.editing === 'new';
+  const available = isNew && data.existingClaude === 'available';
+  const [keepChoice, setKeep] = useState(false);
+  const keep = available && keepChoice;
+  const own = keep || !!existing?.existing;
 
   function submit(event: React.FormEvent) {
     event.preventDefault();
     run(
-      isNew ? 'create' : 'edit',
+      keep ? 'adoptExisting' : isNew ? 'create' : 'edit',
       isNew ? form : { id: props.editing, input: form },
-      isNew ? 'Profile created. Launch it to sign in.' : 'Profile saved.',
+      keep
+        ? 'Profile added. It’s the Claude you already use.'
+        : isNew
+          ? 'Profile created. Launch it to sign in.'
+          : 'Profile saved.',
     )
       .then(props.onClose)
       .catch(() => {});
@@ -97,8 +106,9 @@ export function ProfileEditor(props: { editing: string; onClose(): void }) {
       <div className="editor-body">
         <form id="profile-form" onSubmit={submit}>
           <PetAvatar pet={form.pet} color={form.color} icon={form.icon} className="editor-avatar" />
+          {available && <ExistingChoice keep={keep} onKeep={setKeep} />}
           <label>
-            Client name
+            {keep ? 'Profile name' : 'Client name'}
             <input
               ref={nameRef}
               required
@@ -142,29 +152,36 @@ export function ProfileEditor(props: { editing: string; onClose(): void }) {
               ))}
             </div>
             <small>
-              {data.platform === 'darwin'
-                ? 'Also lives in the menu bar and tells you when this account needs you.'
-                : 'Shown as this profile’s picture.'}
+              {own
+                ? 'Also lives in the menu bar and shows whether this Claude is open.'
+                : data.platform === 'darwin'
+                  ? 'Also lives in the menu bar and tells you when this account needs you.'
+                  : 'Shown as this profile’s picture.'}
             </small>
           </fieldset>
-          <label>
-            Voice
-            <select value={form.voice} onChange={(e) => setForm({ ...form, voice: Number(e.target.value) })}>
-              {voiceNames.map((name, index) => (
-                <option key={name} value={index}>
-                  {name}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className="text-button"
-              onClick={() => fire('voicePreview', { voice: form.voice })}
-            >
-              Hear it
-            </button>
-            <small>Reads out when a session of this account is done or needs you.</small>
-          </label>
+          {!own && (
+            <label>
+              Voice
+              <select
+                value={form.voice}
+                onChange={(e) => setForm({ ...form, voice: Number(e.target.value) })}
+              >
+                {voiceNames.map((name, index) => (
+                  <option key={name} value={index}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => fire('voicePreview', { voice: form.voice })}
+              >
+                Hear it
+              </button>
+              <small>Reads out when a session of this account is done or needs you.</small>
+            </label>
+          )}
           {form.pet === '' && (
             <label>
               Initials
@@ -252,7 +269,7 @@ export function ProfileEditor(props: { editing: string; onClose(): void }) {
             </span>
           </label>
         </form>
-        {existing && (
+        {existing && !existing.existing && (
           <details className="advanced" open={existing.brain.enabled}>
             <summary>Second brain</summary>
             {existing.brain.external ? (
@@ -339,7 +356,7 @@ export function ProfileEditor(props: { editing: string; onClose(): void }) {
             )}
           </details>
         )}
-        {existing && (
+        {existing && !existing.existing && (
           <details className="advanced">
             <summary>Local storage</summary>
             <p className="path-text">{existing.directory}</p>
@@ -364,7 +381,13 @@ export function ProfileEditor(props: { editing: string; onClose(): void }) {
           Cancel
         </button>
         <button className="primary" form="profile-form" disabled={!!pending} type="submit">
-          {pending === 'create' || pending === 'edit' ? 'Saving…' : isNew ? 'Create profile' : 'Save changes'}
+          {pending === 'create' || pending === 'edit' || pending === 'adoptExisting'
+            ? 'Saving…'
+            : keep
+              ? 'Add profile'
+              : isNew
+                ? 'Create profile'
+                : 'Save changes'}
         </button>
       </div>
     </dialog>

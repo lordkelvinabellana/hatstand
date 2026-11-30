@@ -14,6 +14,7 @@ import { speak } from '../core/voice.ts';
 import { voiceNames } from '../core/voices.ts';
 import { checksFor, isTestedVersion } from '../core/compat.ts';
 import type { Controller } from '../core/controller.ts';
+import { adoptExisting } from '../core/existing.ts';
 import { withFileLock, writeFileAtomic } from '../core/files.ts';
 import { assertId, exportMetadata, isRecord, parseImport, validateInput } from '../core/profiles.ts';
 import type { ProfileInput } from '../core/profiles.ts';
@@ -126,10 +127,17 @@ export function createHandlers(context: HandlerContext): Record<string, Handler>
   async function vaultOf(payload: unknown) {
     const id = readId(payload);
     await controller.getProfile(id);
+    refuseExisting(id);
     const status = await brainStatus(root, controller, id);
     if (status.external)
       throw new Error('This profile runs its own capture.py hooks; Hatstand leaves its notes alone.');
     return status.folder;
+  }
+
+  /** Notes and replies would change the user's own Claude, or run in it. */
+  function refuseExisting(id: string) {
+    if (controller.directories(id).existing)
+      throw new Error('Hatstand never changes the Claude you already had.');
   }
 
   /** Points a profile at `vault` ('' = default), offering to copy its notes there. Nothing is deleted. */
@@ -168,6 +176,7 @@ export function createHandlers(context: HandlerContext): Record<string, Handler>
             ...controller.status(p.id),
             directory: directories.base,
             bound: directories.bound,
+            existing: directories.existing,
             hotkeyError: hotkeys.profileErrors.get(p.id),
             brain: {
               ...(await brainStatus(root, controller, p.id)),
@@ -183,6 +192,7 @@ export function createHandlers(context: HandlerContext): Record<string, Handler>
         }),
       ),
       settings: controller.settings,
+      existingClaude: await controller.existingState(state.profiles),
       installation: controller.installation,
       installationTested: isTestedVersion(controller.installation?.version),
       installationConfirmed: controller.settings.confirmedVersions.includes(
@@ -258,6 +268,13 @@ export function createHandlers(context: HandlerContext): Record<string, Handler>
       await context.profilesChanged();
       return result;
     },
+    /** Adds the Claude the user already has as a profile. */
+    async adoptExisting(payload) {
+      checkProfileHotkey(payload);
+      const profile = await adoptExisting(root, controller, store, payload);
+      await context.profilesChanged();
+      return profile;
+    },
     async edit(payload) {
       const id = readId(payload);
       const input = (payload as Record<string, unknown>).input;
@@ -286,15 +303,18 @@ export function createHandlers(context: HandlerContext): Record<string, Handler>
         defaultId: 0,
         cancelId: 0,
         message: `Remove ${profile.name} from Hatstand?`,
-        detail: directories.bound
-          ? `Its attached folder stays in place:\n${directories.base}\n\nThis does not delete the Claude account or cloud conversations.`
-          : `By default its Claude data stays on this computer. This does not delete the Claude account or cloud conversations.\n\n${directories.base}`,
-        checkboxLabel: directories.bound
-          ? undefined
-          : `Also move this profile’s local Claude data to the ${trash}`,
+        detail: directories.existing
+          ? 'Claude itself, its sign-in and its data stay exactly as they are.'
+          : directories.bound
+            ? `Its attached folder stays in place:\n${directories.base}\n\nThis does not delete the Claude account or cloud conversations.`
+            : `By default its Claude data stays on this computer. This does not delete the Claude account or cloud conversations.\n\n${directories.base}`,
+        checkboxLabel:
+          directories.bound || directories.existing
+            ? undefined
+            : `Also move this profile’s local Claude data to the ${trash}`,
       });
       if (result.response !== 1) return;
-      if (result.checkboxChecked && !directories.bound) {
+      if (result.checkboxChecked && !directories.bound && !directories.existing) {
         await controller.refresh();
         if (controller.owned(id) || controller.usesDirectory(directories.desktop))
           throw new Error('Close this profile’s Claude window first. Nothing was removed.');
@@ -380,6 +400,7 @@ export function createHandlers(context: HandlerContext): Record<string, Handler>
       if (typeof (payload as { enabled?: unknown }).enabled !== 'boolean')
         throw new Error('Invalid request.');
       const enabled = (payload as { enabled: boolean }).enabled;
+      refuseExisting(id);
       const status = await brainStatus(root, controller, id);
       if (enabled && status.external)
         throw new Error(
@@ -457,7 +478,10 @@ export function createHandlers(context: HandlerContext): Record<string, Handler>
       // Removes the second brain's hooks, CLAUDE.md block and MCP entries, and stops the pets.
       await context.profilesChanged();
       for (const p of (await store.load()).profiles) {
-        const file = path.join(controller.directories(p.id).code, 'settings.json');
+        const { code, existing } = controller.directories(p.id);
+        // Nothing was ever added to the user's own Claude.
+        if (existing) continue;
+        const file = path.join(code, 'settings.json');
         await withFileLock(file, async () => {
           const text = await fs.readFile(file, 'utf8').catch(() => null);
           if (text === null) return;
@@ -634,6 +658,7 @@ export function createHandlers(context: HandlerContext): Record<string, Handler>
     async openVault(payload) {
       const id = readId(payload);
       await controller.getProfile(id);
+      refuseExisting(id);
       const { folder } = await brainStatus(root, controller, id);
       await fs.mkdir(folder, { recursive: true });
       const error = await shell.openPath(folder);
@@ -684,6 +709,7 @@ export function createHandlers(context: HandlerContext): Record<string, Handler>
       }
       for (const other of ids) {
         if (other === id) continue;
+        refuseExisting(other);
         const theirs = await brainStatus(root, controller, other);
         if (theirs.external)
           throw new Error('A profile that runs its own capture.py hooks can’t join a vault.');
@@ -712,6 +738,7 @@ export function createHandlers(context: HandlerContext): Record<string, Handler>
     async leaveVault(payload) {
       const id = readId(payload);
       await controller.getProfile(id);
+      refuseExisting(id);
       const status = await brainStatus(root, controller, id);
       await saveBrain(root, id, { enabled: status.enabled, vault: '' });
       await context.profilesChanged();
@@ -736,6 +763,7 @@ export function createHandlers(context: HandlerContext): Record<string, Handler>
       const text = (payload as { text?: unknown }).text;
       if (typeof text !== 'string' || !text.trim() || text.length > 8000) throw new Error('Invalid request.');
       await controller.getProfile(id);
+      refuseExisting(id);
       const detail = await context.sessionDetail(id, session);
       const cwd = detail?.cwd && path.isAbsolute(detail.cwd) ? detail.cwd : os.homedir();
       if (!(await fs.stat(cwd).catch(() => undefined))?.isDirectory())
