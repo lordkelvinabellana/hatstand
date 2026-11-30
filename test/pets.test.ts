@@ -7,7 +7,9 @@ import path from 'node:path';
 import {
   drawPet,
   encodePng,
+  frameDelay,
   hookScript,
+  isStale,
   modelName,
   parseSession,
   petBadge,
@@ -62,6 +64,23 @@ test('pet mood: asking beats working beats done, and stale sessions age out', ()
   assert.equal(petMood(true, [{ state: 'working', at: now - 21 * 60_000 }], now), 'idle');
   assert.equal(parseSession('{"state":"hacked","at":1}'), null);
   assert.equal(parseSession('not json'), null);
+});
+
+test('a session is skipped as stale only once no state could count it', () => {
+  const now = 100 * 60 * 60_000;
+  const at = (hours: number) => now - hours * 60 * 60_000;
+  for (const hours of [0, 0.4, 11.99, 12, 12.01, 700])
+    for (const state of ['working', 'ask', 'done'] as const)
+      if (petMood(true, [{ state, at: at(hours) }], now) !== 'idle')
+        assert.equal(isStale(at(hours), now), false, `${state} after ${hours} h still counts`);
+  assert.equal(isStale(at(12), now), true);
+});
+
+test('pets animate slower on battery and only check for an unlock while locked', () => {
+  assert.equal(frameDelay(false, false), 450);
+  assert.equal(frameDelay(false, true), 1350);
+  assert.equal(frameDelay(true, false), 5000);
+  assert.equal(frameDelay(true, true), 5000);
 });
 
 test('pet hooks are added once and leave other hooks alone', () => {

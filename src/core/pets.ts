@@ -25,6 +25,12 @@ const maxAge = { working: 20 * minute, ask: 12 * 60 * minute, done: 12 * 60 * mi
 const live = (sessions: SessionState[], now: number) =>
   sessions.filter((s) => maxAge[s.state] && now - s.at < maxAge[s.state]);
 
+/** Whether a session last heard from at `at` is too old to count in any state, so nothing of it needs reading. */
+export const isStale = (at: number, now: number) => now - at >= Math.max(...Object.values(maxAge));
+
+/** Milliseconds to the next animation frame; while the screen is locked, only to the next look for an unlock. */
+export const frameDelay = (locked: boolean, battery: boolean) => (locked ? 5000 : battery ? 1350 : 450);
+
 /** Asking beats working beats done: the check shows only once nothing is still working. */
 export function petMood(running: boolean, sessions: SessionState[], now: number): Mood {
   const current = live(sessions, now);

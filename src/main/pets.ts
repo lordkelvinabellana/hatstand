@@ -4,7 +4,15 @@ import os from 'node:os';
 import { type FSWatcher, watch } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
-import { BrowserWindow, Menu, type MenuItemConstructorOptions, nativeImage, screen, Tray } from 'electron';
+import {
+  BrowserWindow,
+  Menu,
+  type MenuItemConstructorOptions,
+  nativeImage,
+  powerMonitor,
+  screen,
+  Tray,
+} from 'electron';
 import type { Controller } from '../core/controller.ts';
 import { brief, lastMessages } from '../core/transcript.ts';
 import { speak } from '../core/voice.ts';
@@ -13,7 +21,9 @@ import {
   type Badge,
   drawPet,
   encodePng,
+  frameDelay,
   hookScript,
+  isStale,
   type Mood,
   modelName,
   parseSession,
@@ -45,6 +55,10 @@ export interface Pet {
   tray: Tray;
   folder: string;
   watcher?: FSWatcher;
+  /** Pending rescan for a burst of file changes. */
+  soon?: NodeJS.Timeout;
+  /** The picture in the menu bar now. */
+  image?: Buffer;
   mood: Mood;
   badge: Badge;
   /** Last seen `state@at` per session file, to play a sound only on a change. */
@@ -60,7 +74,8 @@ export class Pets {
   private spoken: { pet: Pet; id: string; state: 'ask' | 'done' }[] = [];
   private speaking = false;
   private menu: MenuItemConstructorOptions[] = [];
-  private timer: NodeJS.Timeout;
+  private timer?: NodeJS.Timeout;
+  private rescanned = 0;
   private script: string;
   private sounds: string;
   private panel?: BrowserWindow;
@@ -78,8 +93,7 @@ export class Pets {
   ) {
     this.script = path.join(root, 'pet-hook.sh');
     this.sounds = path.join(root, 'pet-sounds');
-    this.timer = setInterval(() => this.tick(), 450);
-    this.timer.unref();
+    this.animate();
   }
 
   async start() {
@@ -101,6 +115,7 @@ export class Pets {
     for (const [id, pet] of this.pets)
       if (!active.some((p) => p.id === id)) {
         pet.watcher?.close();
+        clearTimeout(pet.soon);
         pet.tray.destroy();
         this.pets.delete(id);
       }
@@ -148,9 +163,10 @@ export class Pets {
   }
 
   dispose() {
-    clearInterval(this.timer);
+    clearTimeout(this.timer);
     for (const pet of this.pets.values()) {
       pet.watcher?.close();
+      clearTimeout(pet.soon);
       pet.tray.destroy();
     }
     this.pets.clear();
@@ -160,7 +176,13 @@ export class Pets {
   private watch(pet: Pet) {
     if (pet.watcher) return;
     try {
-      pet.watcher = watch(pet.folder, () => void this.scan(pet));
+      // One hook run alone changes several files, so a burst is read once.
+      pet.watcher = watch(pet.folder, () => {
+        pet.soon ??= setTimeout(() => {
+          pet.soon = undefined;
+          void this.scan(pet);
+        }, 250);
+      });
       pet.watcher.on('error', () => {
         pet.watcher?.close();
         pet.watcher = undefined;
@@ -258,16 +280,29 @@ export class Pets {
 
   private draw(pet: Pet) {
     const png = encodePng(drawPet(pet.species, pet.profile.color, pet.mood, this.frame, pet.badge), 2);
+    // Setting an image redraws the menu bar even when nothing changed, and most frames are identical.
+    if (pet.image?.equals(png)) return;
+    pet.image = png;
     pet.tray.setImage(nativeImage.createFromBuffer(png, { scaleFactor: 2 }));
+  }
+
+  /** Animates the pets: slower on battery, and not at all behind the lock screen. */
+  private animate() {
+    const locked = powerMonitor.getSystemIdleState(60) === 'locked';
+    this.timer = setTimeout(() => this.animate(), frameDelay(locked, powerMonitor.isOnBatteryPower()));
+    this.timer.unref();
+    if (!locked) this.tick();
   }
 
   private tick() {
     this.frame++;
+    const rescan = Date.now() - this.rescanned >= 58_500;
+    if (rescan) this.rescanned = Date.now();
     for (const pet of this.pets.values()) {
       this.watch(pet);
       // Idle pets only redraw to blink; stale sessions age out on the slower rescan.
       if (pet.mood !== 'sleep') this.draw(pet);
-      if (this.frame % 130 === 0) void this.scan(pet);
+      if (rescan) void this.scan(pet);
     }
   }
 
@@ -323,16 +358,21 @@ export class Pets {
   }
 
   /**
-   * Every session file, with its state settled against the transcript: a turn that ended mid-plan
+   * Every session file recent enough to count, with its state settled against the transcript: a turn that ended mid-plan
    * is still working, one that ended on a question needs you. `all` also reads transcripts of working sessions.
    */
   private async read(pet: Pet, all: boolean): Promise<PanelSession[]> {
     const code = path.resolve(this.controller.directories(pet.profile.id).code);
     const found: PanelSession[] = [];
+    const now = Date.now();
     for (const name of await fs.readdir(pet.folder).catch(() => [] as string[])) {
       if (!name.endsWith('.json')) continue;
-      const session = parseSession(await fs.readFile(path.join(pet.folder, name), 'utf8').catch(() => ''));
-      if (!session) continue;
+      const file = path.join(pet.folder, name);
+      // Files pile up from sessions that never ended; a stat is far cheaper than reading each one again.
+      const stat = await fs.stat(file).catch(() => undefined);
+      if (!stat || isStale(stat.mtimeMs, now)) continue;
+      const session = parseSession(await fs.readFile(file, 'utf8').catch(() => ''));
+      if (!session || isStale(session.at, now)) continue;
       let summary: SessionSummary | undefined;
       const transcript = session.transcript ? path.resolve(session.transcript) : '';
       // Only this profile's own transcripts: the pet files are not trusted to point elsewhere.
