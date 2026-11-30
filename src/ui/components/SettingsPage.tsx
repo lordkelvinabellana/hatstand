@@ -156,8 +156,8 @@ export function SettingsPage() {
               <span>
                 Pets in the notch
                 <small>
-                  Moves the pets beside the notch, with the memory in use. Screens without a notch keep them
-                  in the menu bar.
+                  Moves the pets beside the notch, with memory use and chip temperature. Other screens keep
+                  them in the menu bar.
                 </small>
               </span>
               <input

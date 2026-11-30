@@ -1,5 +1,6 @@
 import { BrowserWindow } from 'electron';
-import { memoryText, type NotchArea, notchBounds } from '../core/notch.ts';
+import { readTemperature } from '../core/macos.ts';
+import { level, memoryUse, type NotchArea, notchBounds } from '../core/notch.ts';
 
 export interface NotchPet {
   id: string;
@@ -16,17 +17,22 @@ main { box-sizing: border-box; height: 100%; display: flex; justify-content: spa
 nav { display: flex; padding-left: 6px; }
 a { width: 30px; height: 30px; display: grid; place-items: center; }
 img { zoom: 0.5; image-rendering: pixelated; }
-output { width: 104px; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
-</style></head><body><main><nav></nav><output aria-label="Memory used"></output></main></body></html>`;
+aside { width: 84px; display: flex; align-items: center; justify-content: center; gap: 9px; }
+svg { width: 18px; height: 18px; transform: rotate(-90deg); }
+circle { fill: none; stroke: #3a3a3a; stroke-width: 4; }
+.use { stroke: currentColor; stroke-linecap: round; transition: stroke-dashoffset .4s; }
+.temp { min-width: 30px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ok { color: #43d17a; } .warm { color: #ffb338; } .hot { color: #ff5a4d; }
+</style></head><body><main><nav></nav><aside><svg viewBox="0 0 24 24" role="img"><title></title><circle cx="12" cy="12" r="10"/><circle class="use" cx="12" cy="12" r="10" pathLength="100" stroke-dasharray="100"/></svg><span class="temp"></span></aside></main></body></html>`;
 
-/** The pets and the memory in use, on either side of the camera housing (macOS). */
+/** The pets, the memory in use and the chip's temperature, on either side of the camera housing (macOS). */
 export class Notch {
   private window: BrowserWindow;
   private ready: Promise<unknown>;
   private timer: NodeJS.Timeout;
   private shown = '';
   private pets = 0;
-  private memory = '';
+  private stats = '';
 
   constructor(
     private area: NotchArea,
@@ -69,7 +75,7 @@ export class Notch {
       if (id) menu(id);
     });
     this.ready = this.window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
-    this.timer = setInterval(() => this.readMemory(), 5000);
+    this.timer = setInterval(() => void this.readStats().catch(() => {}), 5000);
     this.timer.unref();
   }
 
@@ -78,13 +84,24 @@ export class Notch {
     if (!this.window.isDestroyed()) await this.window.webContents.executeJavaScript(script);
   }
 
-  private readMemory() {
-    const text = memoryText(process.getSystemMemoryInfo());
-    if (text === this.memory) return;
-    this.memory = text;
-    void this.run(`document.querySelector('output').textContent = ${JSON.stringify(text)}; 0`).catch(
-      () => {},
-    );
+  private async readStats() {
+    const memory = memoryUse(process.getSystemMemoryInfo());
+    const temperature = await readTemperature();
+    const next = JSON.stringify({
+      ...memory,
+      use: level(memory.percent),
+      degrees: temperature === null ? '' : `${temperature}°`,
+      heat: temperature === null ? '' : level(temperature),
+    });
+    if (next === this.stats) return;
+    this.stats = next;
+    await this.run(`{
+      const s = ${next}, ring = document.querySelector('svg'), temp = document.querySelector('.temp');
+      ring.setAttribute('class', s.use); ring.querySelector('title').textContent = s.label;
+      ring.querySelector('.use').style.strokeDashoffset = 100 - s.percent;
+      temp.className = 'temp ' + s.heat; temp.textContent = s.degrees; temp.hidden = !s.degrees;
+      temp.title = 'Chip temperature: ' + s.degrees + 'C';
+    } 0`);
   }
 
   /** Where a pet is on screen, so its panel opens under it. */
@@ -99,7 +116,7 @@ export class Notch {
     this.shown = next;
     this.pets = pets.length;
     this.window.setBounds(notchBounds(this.area, pets.length));
-    this.readMemory();
+    if (!this.stats) void this.readStats().catch(() => {});
     // Elements are kept and only their pictures swapped, so a click is never lost to a redraw.
     void this.run(`{
       const pets = ${next}, nav = document.querySelector('nav');

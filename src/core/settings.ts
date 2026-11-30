@@ -18,7 +18,7 @@ export interface Settings {
   petSounds: boolean;
   /** macOS: pets read a short summary aloud instead of the jingle. */
   petSpeech: boolean;
-  /** macOS: pets and memory use sit beside the notch, where there is one, instead of in the menu bar. */
+  /** macOS: pets, memory use and temperature sit beside the notch, where there is one, instead of in the menu bar. */
   petNotch: boolean;
   /** macOS: a global shortcut records speech and types it where the cursor is. */
   /** macOS: lets an outside agent (Codex) list profiles and sessions and start sessions, over a private socket. */

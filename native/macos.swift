@@ -71,6 +71,31 @@ func fail(_ message: String) -> Never {
 // Private libsystem call (macOS 10.14+), also used by Chromium and Claude's own disclaimer helper.
 @_silgen_name("responsibility_spawnattrs_setdisclaim")
 func responsibility_spawnattrs_setdisclaim(_ attributes: UnsafeMutablePointer<posix_spawnattr_t?>, _ disclaim: Int32) -> Int32
+// Private IOKit calls: Apple has no public way to read the chip's temperature. Nothing is shown if they ever stop working.
+@_silgen_name("IOHIDEventSystemClientCreate")
+func hidClient(_ allocator: CFAllocator?) -> Unmanaged<AnyObject>?
+@_silgen_name("IOHIDEventSystemClientSetMatching")
+func hidMatch(_ client: AnyObject, _ matching: CFDictionary)
+@_silgen_name("IOHIDEventSystemClientCopyServices")
+func hidServices(_ client: AnyObject) -> Unmanaged<CFArray>?
+@_silgen_name("IOHIDServiceClientCopyProperty")
+func hidProperty(_ service: AnyObject, _ key: CFString) -> Unmanaged<AnyObject>?
+@_silgen_name("IOHIDServiceClientCopyEvent")
+func hidEvent(_ service: AnyObject, _ type: Int64, _ options: Int32, _ timestamp: Int64) -> Unmanaged<AnyObject>?
+@_silgen_name("IOHIDEventGetFloatValue")
+func hidFloat(_ event: AnyObject, _ field: Int32) -> Double
+/// The hottest spot on the chip, in Celsius. Apple silicon only; unused sensors report nonsense such as -9199.
+func chipTemperature() -> Double? {
+    guard let client = hidClient(nil)?.takeRetainedValue() else { return nil }
+    hidMatch(client, ["PrimaryUsagePage": 0xff00, "PrimaryUsage": 5] as CFDictionary)
+    let services = (hidServices(client)?.takeRetainedValue() as [AnyObject]?) ?? []
+    return services.compactMap { service -> Double? in
+        guard let name = hidProperty(service, "Product" as CFString)?.takeRetainedValue() as? String, name.contains("tdie"),
+              let event = hidEvent(service, 15, 0, 0)?.takeRetainedValue() else { return nil }
+        let value = hidFloat(event, 15 << 16)
+        return value > 0 && value < 130 ? value : nil
+    }.max()
+}
 let args = CommandLine.arguments
 if args.count >= 3 && args[1] == "launch" {
     guard args[2].hasSuffix(".app/Contents/MacOS/Claude") else { fail("Invalid helper arguments.") }
@@ -90,6 +115,8 @@ if args.count >= 3 && args[1] == "launch" {
     let status = posix_spawn(&pid, args[2], &actions, &attributes, argv, environ)
     guard status == 0 else { fail("Could not start Claude: \(String(cString: strerror(status))).") }
     print(pid)
+} else if args.count == 2 && args[1] == "temperature" {
+    print(chipTemperature().map { String(format: "%.1f", $0) } ?? "")
 } else if args.count == 2 && args[1] == "notch" {
     // The camera housing is what the two top areas leave between them. Top-left origin, as Electron counts.
     let found = NSScreen.screens.first { $0.safeAreaInsets.top > 0 && $0.auxiliaryTopLeftArea != nil && $0.auxiliaryTopRightArea != nil }
