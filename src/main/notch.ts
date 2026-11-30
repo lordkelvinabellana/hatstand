@@ -20,7 +20,7 @@ img { zoom: 0.5; image-rendering: pixelated; }
 aside { width: 84px; display: flex; align-items: center; justify-content: center; gap: 9px; }
 svg { width: 18px; height: 18px; transform: rotate(-90deg); }
 circle { fill: none; stroke: #3a3a3a; stroke-width: 4; }
-.use { stroke: currentColor; stroke-linecap: round; transition: stroke-dashoffset .4s; }
+.use { stroke: currentColor; stroke-linecap: round; }
 .temp { min-width: 30px; font-size: 13px; font-variant-numeric: tabular-nums; }
 .ok { color: #43d17a; } .warm { color: #ffb338; } .hot { color: #ff5a4d; }
 </style></head><body><main><nav></nav><aside><svg viewBox="0 0 24 24" role="img"><title></title><circle cx="12" cy="12" r="10"/><circle class="use" cx="12" cy="12" r="10" pathLength="100" stroke-dasharray="100"/></svg><span class="temp"></span></aside></main></body></html>`;
