@@ -71,9 +71,59 @@ func fail(_ message: String) -> Never {
 // Private libsystem call (macOS 10.14+), also used by Chromium and Claude's own disclaimer helper.
 @_silgen_name("responsibility_spawnattrs_setdisclaim")
 func responsibility_spawnattrs_setdisclaim(_ attributes: UnsafeMutablePointer<posix_spawnattr_t?>, _ disclaim: Int32) -> Int32
+/// launchd adds its own variables to every app macOS opens; nil when they can't be read.
+func sessionVariables() -> [String]? {
+    let task = Process(), pipe = Pipe()
+    task.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+    task.arguments = ["print", "gui/\(getuid())"]
+    task.standardOutput = pipe
+    task.standardError = FileHandle.nullDevice
+    guard (try? task.run()) != nil else { return nil }
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    task.waitUntilExit()
+    guard task.terminationStatus == 0 else { return nil }
+    let lines = String(decoding: data, as: UTF8.self).components(separatedBy: "\n")
+    guard let start = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "environment = {" }) else { return nil }
+    return lines[(start + 1)...].prefix { $0.trimmingCharacters(in: .whitespaces) != "}" }
+        .compactMap { $0.components(separatedBy: " => ").first?.trimmingCharacters(in: .whitespaces) }
+}
+func allPids() -> [Int32]? {
+    let count = proc_listallpids(nil, 0)
+    guard count > 0 else { return nil }
+    var pids = [Int32](repeating: 0, count: Int(count) + 1024)
+    let found = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<Int32>.size))
+    return found > 0 ? Array(pids.prefix(Int(found))) : nil
+}
+/// Opens Claude the way the Dock does, so macOS counts its energy as Claude's and not Hatstand's.
+/// Nil when that can't be done safely; then it is spawned directly instead.
+func openAsApp(_ executable: String, _ arguments: [String]) -> Int32? {
+    // Client sessions must not receive shell API credentials or developer endpoints (see launchEnvironment).
+    let blocked = "^(CLAUDE_|ANTHROPIC_|ELECTRON_|NODE_OPTIONS$)"
+    guard let session = sessionVariables(),
+          !session.contains(where: { $0.range(of: blocked, options: [.regularExpression, .caseInsensitive]) != nil }) else { return nil }
+    let bundle = URL(fileURLWithPath: executable).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let configuration = NSWorkspace.OpenConfiguration()
+    configuration.createsNewApplicationInstance = true
+    configuration.addsToRecentItems = false
+    configuration.arguments = arguments
+    configuration.environment = ProcessInfo.processInfo.environment
+    let done = DispatchSemaphore(value: 0)
+    var pid: Int32?
+    NSWorkspace.shared.openApplication(at: bundle, configuration: configuration) { app, _ in
+        pid = app?.processIdentifier
+        done.signal()
+    }
+    done.wait()
+    // After an error Claude may still have started; its one-time activation argument finds it, so it never starts twice.
+    return pid ?? allPids()?.compactMap(observe).first { Array($0.arguments.dropFirst()) == arguments }?.pid
+}
 let args = CommandLine.arguments
 if args.count >= 3 && args[1] == "launch" {
     guard args[2].hasSuffix(".app/Contents/MacOS/Claude") else { fail("Invalid helper arguments.") }
+    if let pid = openAsApp(args[2], Array(args.dropFirst(3))) {
+        print(pid)
+        exit(0)
+    }
     // Disclaim responsibility so macOS privacy checks (Screen Recording, Accessibility) use
     // Claude's own signed grants, not Hatstand's ad-hoc identity that changes on every rebuild.
     var attributes: posix_spawnattr_t?
@@ -91,12 +141,8 @@ if args.count >= 3 && args[1] == "launch" {
     guard status == 0 else { fail("Could not start Claude: \(String(cString: strerror(status))).") }
     print(pid)
 } else if args.count == 2 && args[1] == "list" {
-    let count = proc_listallpids(nil, 0)
-    guard count > 0 else { fail("Could not enumerate processes.") }
-    var pids = [Int32](repeating: 0, count: Int(count) + 1024)
-    let found = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<Int32>.size))
-    guard found > 0 else { fail("Could not enumerate processes.") }
-    let observations = pids.prefix(Int(found)).compactMap(observe)
+    guard let pids = allPids() else { fail("Could not enumerate processes.") }
+    let observations = pids.compactMap(observe)
     FileHandle.standardOutput.write(try JSONEncoder().encode(observations))
 } else if (args.count == 6 && ["focus", "close", "force-close"].contains(args[1]))
             || (args.count == 7 && args[1] == "open-url") {

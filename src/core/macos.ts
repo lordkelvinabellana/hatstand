@@ -70,9 +70,12 @@ function helperPath() {
         'hatstand-macos',
       );
 }
-async function helper(args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) {
+async function helper(
+  args: string[],
+  options: { cwd?: string; env?: NodeJS.ProcessEnv; timeout?: number } = {},
+) {
   try {
-    return (await execute(helperPath(), args, { ...options, timeout: 10_000, maxBuffer: 4_000_000 })).stdout;
+    return (await execute(helperPath(), args, { timeout: 10_000, ...options, maxBuffer: 4_000_000 })).stdout;
   } catch (error) {
     const failure = error as Error & { stderr?: string };
     throw new Error(
@@ -109,6 +112,8 @@ export async function launchClaude(
     await helper(['launch', installation.executable, ...launchArguments(desktop, existing)], {
       cwd: path.dirname(installation.executable),
       env: launchEnvironment(process.env, desktop, code, existing),
+      // macOS may verify a freshly updated Claude before it starts.
+      timeout: 30_000,
     }),
   );
   if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error('Could not start Claude.');

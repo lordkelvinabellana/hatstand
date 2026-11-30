@@ -24,6 +24,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Fixed
 
+- **Claude's energy use is counted as Claude's** (macOS). Activity Monitor listed every Claude opened from Hatstand, and everything its sessions ran, under Hatstand.
 - **Your own hooks are kept.** A hook you add next to one of Hatstand's in a profile's Claude Code `settings.json`, or one that runs a script with a similar name (such as `my-pet-hook.sh`), is no longer deleted when Hatstand refreshes its menu-bar pet and second brain hooks or removes them. The pet hooks also work when the home folder's name contains `$`, `"` or a backtick.
 - **Settings are only written when something changes.** With menu-bar pets and the second brain both on, every refresh wrote each profile's Claude Code `settings.json` twice, because the two kept swapping their hooks' places. Both now leave hooks that are already right where they are.
 - A turn's wrap-up now counts as finishing its task list, as in the desktop app, so a finished turn no longer shows 0 of N tasks or keeps its pet working.

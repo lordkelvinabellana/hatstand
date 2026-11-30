@@ -38,9 +38,12 @@ Claude. Separate profiles are not a filesystem or security sandbox.
 - macOS discovery checks `/Applications`, `~/Applications`, and Spotlight by
   bundle identifier. Manual selection accepts a Claude `.app` or its executable;
   the bundle identifier, executable name, executable access and version are checked.
-- Claude launches directly, with sanitized environment variables and distinct
-  Desktop/Code folders. `hatstand-macos launch` spawns it with responsibility
-  disclaimed, so macOS privacy checks (Screen Recording, Accessibility for
+- Claude launches with sanitized environment variables and distinct Desktop/Code
+  folders. `hatstand-macos launch` opens it through macOS as the Dock does, so its
+  energy use counts as Claude's in Activity Monitor instead of Hatstand's. If macOS
+  can't open it that way, or your login session itself holds a variable Hatstand
+  keeps out of client sessions (such as `ANTHROPIC_API_KEY`), it is spawned with
+  responsibility disclaimed. Either way it is its own responsible process, so macOS privacy checks (Screen Recording, Accessibility for
   computer use) use Claude's own Anthropic-signed grants. Without this, Hatstand
   is Claude's responsible process, and an unsigned rebuild of Hatstand no longer
   matches its stored grants even while System Settings still shows them on. Existing profiles receive a PID-addressed reopen event
