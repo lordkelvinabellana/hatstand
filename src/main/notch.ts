@@ -15,7 +15,7 @@ body { font: 600 11px/1 -apple-system, sans-serif; color: #fff; user-select: non
 main { box-sizing: border-box; height: 100%; display: flex; justify-content: space-between; align-items: center; background: #000; border-radius: 0 0 10px 10px; }
 nav { display: flex; padding-left: 6px; }
 a { width: 30px; height: 30px; display: grid; place-items: center; }
-img { max-width: 26px; max-height: 24px; image-rendering: pixelated; }
+img { zoom: 0.5; image-rendering: pixelated; }
 output { width: 104px; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
 </style></head><body><main><nav></nav><output aria-label="Memory used"></output></main></body></html>`;
 
