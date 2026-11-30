@@ -89,6 +89,7 @@ export class Pets {
   private sounds: string;
   private panel?: BrowserWindow;
   private panelFor?: Pet;
+  private panelHtml = '';
   private hiddenAt = 0;
   /** Which sessions are expanded in each pet's panel; unset shows the most urgent one open. */
   private expanded = new Map<string, string[]>();
@@ -311,7 +312,7 @@ export class Pets {
       pet.badge = badge;
       this.draw(pet);
     }
-    if (this.panelFor === pet && this.panel?.isVisible()) void this.showPanel(pet);
+    if (this.panelFor === pet && this.panel?.isVisible()) void this.showPanel(pet, true);
     if (chime && !quiet) {
       if (this.controller.settings.petSpeech && this.controller.settings.petSounds) {
         for (const item of fresh) this.spoken.push({ pet, ...item });
@@ -475,7 +476,7 @@ export class Pets {
     return found;
   }
 
-  private async showPanel(pet: Pet) {
+  private async showPanel(pet: Pet, refresh = false) {
     this.panelFor = pet;
     const html = panelHtml(
       pet,
@@ -484,11 +485,15 @@ export class Pets {
       this.icon(pet),
       this.expanded.get(pet.profile.id),
     );
-    if (this.panelFor !== pet) return;
+    if (this.panelFor !== pet || (refresh && (!this.panel || html === this.panelHtml))) return;
+    this.panelHtml = html;
     if (!this.panel || this.panel.isDestroyed()) {
       this.panel = new BrowserWindow({
         width: 340,
         height: 120,
+        // Takes the keyboard without activating Hatstand, which would pull its main window's workspace to the front.
+        type: 'panel',
+        title: '',
         show: false,
         frame: false,
         transparent: true,
@@ -525,10 +530,17 @@ export class Pets {
             });
         } catch {}
       });
+      this.panel.on('page-title-updated', (event) => event.preventDefault());
       this.panel.on('blur', () => this.hidePanel());
     }
     const panel = this.panel;
-    await panel.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    try {
+      await panel.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    } catch (error) {
+      if (panel.isDestroyed()) return;
+      throw error;
+    }
+    if (panel.isDestroyed()) return;
     const height = Math.min(
       560,
       Number(await panel.webContents.executeJavaScript('document.body.scrollHeight')),
@@ -537,15 +549,27 @@ export class Pets {
     if (!tray) return;
     const area = screen.getDisplayNearestPoint({ x: tray.x, y: tray.y }).workArea;
     const x = Math.min(Math.max(tray.x + tray.width / 2 - 170, area.x + 8), area.x + area.width - 348);
-    panel.setBounds({ x: Math.round(x), y: tray.y + tray.height + 4, width: 340, height });
+    const at = { x: Math.round(x), y: tray.y + tray.height + 4 };
+    panel.setBounds({ ...at, width: 340, height });
+    // A window manager that parks it off screen has closed it; otherwise the next click would close what can't be seen.
+    panel.removeAllListeners('move');
+    panel.on('move', () => {
+      const [left, top] = panel.getPosition();
+      if (panel === this.panel && Math.abs(left - at.x) + Math.abs(top - at.y) > 40)
+        setImmediate(() => panel === this.panel && this.hidePanel());
+    });
     if (this.panelFor !== pet) return;
-    panel.show();
-    panel.focus();
+    // A refresh must not bring back a panel that was closed while it loaded.
+    if (panel.isDestroyed() || (refresh && !panel.isVisible())) return;
+    if (!panel.isVisible()) panel.show();
   }
 
   private hidePanel() {
     if (this.panel?.isVisible()) this.hiddenAt = Date.now();
-    this.panel?.hide();
+    // Closed, not hidden: a window manager would bring a reused panel back on the workspace it first opened on.
+    const panel = this.panel;
+    this.panel = undefined;
+    panel?.destroy();
   }
 
   /** Removes one session from the pet (or every finished one); a session still running comes back on its next hook event. */

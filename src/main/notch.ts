@@ -25,6 +25,7 @@ export class Notch {
   private ready: Promise<unknown>;
   private timer: NodeJS.Timeout;
   private shown = '';
+  private pets = 0;
   private memory = '';
 
   constructor(
@@ -35,6 +36,8 @@ export class Notch {
     this.window = new BrowserWindow({
       ...notchBounds(area, 0),
       type: 'panel',
+      // Window managers (AeroSpace) adopt anything titled, then hide it with a workspace; an untitled pop-up is left alone.
+      title: '',
       show: false,
       frame: false,
       transparent: true,
@@ -52,6 +55,7 @@ export class Notch {
     // Full-screen apps keep their whole screen.
     this.window.setVisibleOnAllWorkspaces(true, { skipTransformProcessType: true });
     const contents = this.window.webContents;
+    this.window.on('page-title-updated', (event) => event.preventDefault());
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
     const pet = (url: string) => /^hatstand-notch:\/\/([0-9a-f-]{36})\/?$/.exec(url)?.[1];
     // Only a click opens the panel, never hover.
@@ -85,7 +89,7 @@ export class Notch {
 
   /** Where a pet is on screen, so its panel opens under it. */
   bounds(index: number) {
-    const { x, y, height } = this.window.getBounds();
+    const { x, y, height } = notchBounds(this.area, this.pets);
     return { x: x + 6 + index * 30, y, width: 30, height };
   }
 
@@ -93,6 +97,7 @@ export class Notch {
     const next = JSON.stringify(pets);
     if (next === this.shown || this.window.isDestroyed()) return;
     this.shown = next;
+    this.pets = pets.length;
     this.window.setBounds(notchBounds(this.area, pets.length));
     this.readMemory();
     // Elements are kept and only their pictures swapped, so a click is never lost to a redraw.
