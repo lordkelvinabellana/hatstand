@@ -15,6 +15,8 @@ const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'hatstand
 const executable = path.join(root, 'Fixture.app', 'Contents', 'MacOS', 'Claude');
 const installation = { executable, kind: 'macOS', version: 'synthetic' };
 const children = [];
+// Must never reach a client's Claude.
+process.env.ANTHROPIC_HATSTAND_TEST = 'leak';
 // Up to 10 s: freshly launched fixture apps can take several seconds on CI's Intel runners.
 async function waitFor(check) {
   for (let i = 0; i < 200; i++) {
@@ -110,7 +112,10 @@ try {
   );
   // Closed/hidden windows need a reopen event, not process activation alone.
   // Reuse the fixture path after both original synthetic processes have exited.
-  await execute('xcrun', ['swiftc', 'test/fixtures/macos-focus.swift', '-o', executable]);
+  // macOS won't open an app built for a newer system than this one.
+  const target = `${process.arch === 'x64' ? 'x86_64' : 'arm64'}-apple-macos13.0`;
+  await execute('xcrun', ['swiftc', '-target', target, 'test/fixtures/macos-focus.swift', '-o', executable]);
+  // With an Info.plist macOS can open it as an app, as it does the real Claude; without one it is spawned.
   await fs.writeFile(
     path.join(root, 'Fixture.app', 'Contents', 'Info.plist'),
     '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>io.hatstand.focus-fixture</string><key>CFBundleExecutable</key><string>Claude</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>',
@@ -129,8 +134,32 @@ try {
     }
   };
   await waitFor(async () => (await state(first)) && (await state(second)));
+  // Opening B put it in front, as from the Dock; start the focus checks with A in front.
+  await launchClaude(installation, first, path.join(root, 'code-a'));
+  await waitFor(async () => (await state(first)).active && !(await state(second)).active);
   const otherBefore = await state(second);
-  let reopens = 0;
+  let { reopens } = await state(first);
+  const resourceGroup = path.join(root, 'group');
+  await fs.writeFile(
+    `${resourceGroup}.c`,
+    '#include <stdio.h>\n#include <stdlib.h>\n#include <stdint.h>\nint proc_pidinfo(int, int, uint64_t, void *, int);\nint main(int c, char **v) { uint64_t g[5] = {0}; if (proc_pidinfo(atoi(v[1]), 20, 0, g, sizeof g) <= 0) return 1; printf("%llu", g[0]); }\n',
+  );
+  await execute('xcrun', ['clang', `${resourceGroup}.c`, '-o', resourceGroup]);
+  const groupOf = async (pid) => (await execute(resourceGroup, [String(pid)])).stdout;
+  const groups = [await groupOf(process.pid), await groupOf(focusA), await groupOf(focusB)];
+  assert.equal(new Set(groups).size, 3, 'macOS must count each Claude apart from Hatstand');
+  for (const pid of [focusA, focusB])
+    assert.equal(Number((await execute(responsible, [String(pid)])).stdout), pid);
+  for (const [folder, code] of [
+    [first, 'code-a'],
+    [second, 'code-b'],
+  ]) {
+    const environment = (await state(folder)).environment;
+    assert.equal(environment.CLAUDE_USER_DATA_DIR, folder);
+    assert.equal(environment.CLAUDE_CONFIG_DIR, path.join(root, code));
+    assert.equal(environment.ANTHROPIC_HATSTAND_TEST, undefined);
+  }
+  console.log('Opened as apps: own resource group, own privacy identity and the profile’s own environment.');
   for (const mode of ['closed', 'hidden', 'closed']) {
     console.log('Checking focus from', mode);
     await fs.writeFile(path.join(first, 'command'), mode);
