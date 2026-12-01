@@ -154,6 +154,21 @@ export function SettingsPage() {
             </label>
             <label className="setting-row">
               <span>
+                Pets in the notch
+                <small>
+                  Moves the pets beside the notch, with memory use and chip temperature. Other screens keep
+                  them in the menu bar.
+                </small>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.petNotch}
+                disabled={!settings.pets}
+                onChange={(e) => setSettings({ ...settings, petNotch: e.target.checked })}
+              />
+            </label>
+            <label className="setting-row">
+              <span>
                 Pet sounds
                 <small>A short jingle in each pet’s own key when an account needs you or finishes.</small>
               </span>

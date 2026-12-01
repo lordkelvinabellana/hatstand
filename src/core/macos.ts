@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { launchArguments, launchEnvironment, ownsProcess } from './launch.ts';
 import type { ProcessObservation } from './launch.ts';
+import { type NotchArea, parseNotch, parseTemperature } from './notch.ts';
 import type { Installation } from './platform.ts';
 
 const execute = promisify(execFile);
@@ -85,6 +86,14 @@ async function helper(
 }
 /** How the helper is told which Claude to recheck; the prefix also accepts one started without a data folder. */
 const target = (desktop: string, existing: boolean) => (existing ? `existing:${desktop}` : desktop);
+/** Where the notch is now; null without one (another Mac, or the lid is closed). */
+export async function findNotch(): Promise<NotchArea | null> {
+  return parseNotch(await helper(['notch']).catch(() => ''));
+}
+/** The chip's temperature in Celsius; null where it can't be read (Intel). */
+export async function readTemperature(): Promise<number | null> {
+  return parseTemperature(await helper(['temperature']).catch(() => ''));
+}
 export async function listClaudeProcesses(): Promise<ProcessObservation[]> {
   return JSON.parse(await helper(['list'])) as ProcessObservation[];
 }

@@ -39,6 +39,8 @@ import {
   withPetHooks,
 } from '../core/pets.ts';
 import type { Profile } from '../core/profiles.ts';
+import { findNotch } from '../core/macos.ts';
+import { Notch } from './notch.ts';
 import { type PanelSession, panelHtml } from './panel.ts';
 import type { SessionView } from '../shared.ts';
 
@@ -53,7 +55,8 @@ export const labels: Record<Mood, string> = {
 export interface Pet {
   profile: Profile;
   species: number;
-  tray: Tray;
+  /** Its menu-bar item, unless the pets are in the notch. */
+  tray?: Tray;
   folder: string;
   watcher?: FSWatcher;
   /** Pending rescan for a burst of file changes. */
@@ -76,11 +79,17 @@ export class Pets {
   private speaking = false;
   private menu: MenuItemConstructorOptions[] = [];
   private timer?: NodeJS.Timeout;
+  private notch?: Notch;
+  private notchAt = '';
+  private disposed = false;
+  /** A screen was added, removed or rearranged: the notch may have moved or gone. */
+  private readonly moved = () => void this.place().catch(() => {});
   private rescanned = 0;
   private script: string;
   private sounds: string;
   private panel?: BrowserWindow;
   private panelFor?: Pet;
+  private panelHtml = '';
   private hiddenAt = 0;
   /** Which sessions are expanded in each pet's panel; unset shows the most urgent one open. */
   private expanded = new Map<string, string[]>();
@@ -94,6 +103,8 @@ export class Pets {
   ) {
     this.script = path.join(root, 'pet-hook.sh');
     this.sounds = path.join(root, 'pet-sounds');
+    for (const event of ['display-added', 'display-removed', 'display-metrics-changed'] as const)
+      screen.on(event as 'display-added', this.moved);
     this.animate();
   }
 
@@ -117,7 +128,7 @@ export class Pets {
       if (!active.some((p) => p.id === id)) {
         pet.watcher?.close();
         clearTimeout(pet.soon);
-        pet.tray.destroy();
+        pet.tray?.destroy();
         this.pets.delete(id);
       }
     // Created right to left, so the first profile ends up leftmost in the menu bar.
@@ -128,24 +139,12 @@ export class Pets {
         pet = {
           profile,
           species: 0,
-          tray: new Tray(nativeImage.createEmpty()),
           folder,
           mood: 'sleep',
           badge: { working: 0, finished: false },
           seen: new Map(),
         };
         const current = pet;
-        // Only a click opens the panel: a panel that opened on hover took clicks meant for whatever was under it.
-        current.tray.on('click', () => {
-          // Clicking the pet blurs (and hides) its open panel first; that click should just close it.
-          if (this.panelFor === current && Date.now() - this.hiddenAt < 400) return;
-          if (this.panelFor === current && this.panel?.isVisible()) {
-            this.hidePanel();
-            return;
-          }
-          void this.showPanel(current);
-        });
-        current.tray.on('right-click', () => current.tray.popUpContextMenu(this.contextMenu(current)));
         this.pets.set(profile.id, current);
         this.watch(current);
         await this.scan(current, true);
@@ -161,14 +160,86 @@ export class Pets {
         this.draw(pet);
       }
     }
+    // Map order is right to left; the notch lists them as the profiles are.
+    this.order = active.map((p) => p.id);
+    await this.place();
+  }
+
+  private order: string[] = [];
+  private placing: Promise<void> = Promise.resolve();
+  /** Puts the pets in the notch or the menu bar, one at a time so two changes can't leave them in both. */
+  private place() {
+    this.placing = this.placing.then(() => this.placeNow()).catch(() => {});
+    return this.placing;
+  }
+  private async placeNow() {
+    const area = this.controller.settings.petNotch && this.pets.size ? await findNotch() : null;
+    if (this.disposed) return;
+    const at = JSON.stringify(area);
+    if (at !== this.notchAt) {
+      this.notchAt = at;
+      this.notch?.destroy();
+      this.notch = area
+        ? new Notch(
+            area,
+            (id) => this.clicked(this.pets.get(id)),
+            (id) => {
+              const pet = this.pets.get(id);
+              if (pet) this.contextMenu(pet).popup();
+            },
+          )
+        : undefined;
+      for (const pet of this.pets.values()) pet.image = undefined;
+    }
+    for (const pet of this.pets.values()) {
+      if (this.notch) {
+        pet.tray?.destroy();
+        pet.tray = undefined;
+      } else if (!pet.tray) {
+        const tray = new Tray(nativeImage.createEmpty());
+        pet.tray = tray;
+        pet.image = undefined;
+        tray.on('click', () => this.clicked(pet));
+        tray.on('right-click', () => tray.popUpContextMenu(this.contextMenu(pet)));
+      }
+      this.draw(pet);
+    }
+    this.showNotch();
+  }
+
+  /** Only a click opens the panel: a panel that opened on hover took clicks meant for whatever was under it. */
+  private clicked(pet?: Pet) {
+    if (!pet) return;
+    // Clicking the pet blurs (and hides) its open panel first; that click should just close it.
+    if (this.panelFor === pet && Date.now() - this.hiddenAt < 400) return;
+    if (this.panelFor === pet && this.panel?.isVisible()) {
+      this.hidePanel();
+      return;
+    }
+    void this.showPanel(pet);
+  }
+
+  private showNotch() {
+    this.notch?.show(
+      this.order.flatMap((id) => {
+        const pet = this.pets.get(id);
+        return pet?.image
+          ? [{ id, label: `${pet.profile.name}: ${labels[pet.mood]}`, image: pet.image.toString('base64') }]
+          : [];
+      }),
+    );
   }
 
   dispose() {
+    this.disposed = true;
+    for (const event of ['display-added', 'display-removed', 'display-metrics-changed'] as const)
+      screen.off(event as 'display-added', this.moved);
+    this.notch?.destroy();
     clearTimeout(this.timer);
     for (const pet of this.pets.values()) {
       pet.watcher?.close();
       clearTimeout(pet.soon);
-      pet.tray.destroy();
+      pet.tray?.destroy();
     }
     this.pets.clear();
   }
@@ -241,7 +312,7 @@ export class Pets {
       pet.badge = badge;
       this.draw(pet);
     }
-    if (this.panelFor === pet && this.panel?.isVisible()) void this.showPanel(pet);
+    if (this.panelFor === pet && this.panel?.isVisible()) void this.showPanel(pet, true);
     if (chime && !quiet) {
       if (this.controller.settings.petSpeech && this.controller.settings.petSounds) {
         for (const item of fresh) this.spoken.push({ pet, ...item });
@@ -288,7 +359,8 @@ export class Pets {
     // Setting an image redraws the menu bar even when nothing changed, and most frames are identical.
     if (pet.image?.equals(png)) return;
     pet.image = png;
-    pet.tray.setImage(nativeImage.createFromBuffer(png, { scaleFactor: 2 }));
+    if (this.notch) this.showNotch();
+    else pet.tray?.setImage(nativeImage.createFromBuffer(png, { scaleFactor: 2 }));
   }
 
   /** Animates the pets: slower on battery, and not at all behind the lock screen. */
@@ -404,7 +476,7 @@ export class Pets {
     return found;
   }
 
-  private async showPanel(pet: Pet) {
+  private async showPanel(pet: Pet, refresh = false) {
     this.panelFor = pet;
     const html = panelHtml(
       pet,
@@ -413,11 +485,15 @@ export class Pets {
       this.icon(pet),
       this.expanded.get(pet.profile.id),
     );
-    if (this.panelFor !== pet) return;
+    if (this.panelFor !== pet || (refresh && (!this.panel || html === this.panelHtml))) return;
+    this.panelHtml = html;
     if (!this.panel || this.panel.isDestroyed()) {
       this.panel = new BrowserWindow({
         width: 340,
         height: 120,
+        // Takes the keyboard without activating Hatstand, which would pull its main window's workspace to the front.
+        type: 'panel',
+        title: '',
         show: false,
         frame: false,
         transparent: true,
@@ -454,26 +530,46 @@ export class Pets {
             });
         } catch {}
       });
+      this.panel.on('page-title-updated', (event) => event.preventDefault());
       this.panel.on('blur', () => this.hidePanel());
     }
     const panel = this.panel;
-    await panel.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    try {
+      await panel.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    } catch (error) {
+      if (panel.isDestroyed()) return;
+      throw error;
+    }
+    if (panel.isDestroyed()) return;
     const height = Math.min(
       560,
       Number(await panel.webContents.executeJavaScript('document.body.scrollHeight')),
     );
-    const tray = pet.tray.getBounds();
+    const tray = pet.tray?.getBounds() ?? this.notch?.bounds(this.order.indexOf(pet.profile.id));
+    if (!tray) return;
     const area = screen.getDisplayNearestPoint({ x: tray.x, y: tray.y }).workArea;
     const x = Math.min(Math.max(tray.x + tray.width / 2 - 170, area.x + 8), area.x + area.width - 348);
-    panel.setBounds({ x: Math.round(x), y: tray.y + tray.height + 4, width: 340, height });
+    const at = { x: Math.round(x), y: tray.y + tray.height + 4 };
+    panel.setBounds({ ...at, width: 340, height });
+    // A window manager that parks it off screen has closed it; otherwise the next click would close what can't be seen.
+    panel.removeAllListeners('move');
+    panel.on('move', () => {
+      const [left, top] = panel.getPosition();
+      if (panel === this.panel && Math.abs(left - at.x) + Math.abs(top - at.y) > 40)
+        setImmediate(() => panel === this.panel && this.hidePanel());
+    });
     if (this.panelFor !== pet) return;
-    panel.show();
-    panel.focus();
+    // A refresh must not bring back a panel that was closed while it loaded.
+    if (panel.isDestroyed() || (refresh && !panel.isVisible())) return;
+    if (!panel.isVisible()) panel.show();
   }
 
   private hidePanel() {
     if (this.panel?.isVisible()) this.hiddenAt = Date.now();
-    this.panel?.hide();
+    // Closed, not hidden: a window manager would bring a reused panel back on the workspace it first opened on.
+    const panel = this.panel;
+    this.panel = undefined;
+    panel?.destroy();
   }
 
   /** Removes one session from the pet (or every finished one); a session still running comes back on its next hook event. */
