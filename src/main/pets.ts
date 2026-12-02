@@ -5,6 +5,7 @@ import { type FSWatcher, watch } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import {
+  app,
   BrowserWindow,
   Menu,
   type MenuItemConstructorOptions,
@@ -376,8 +377,9 @@ export class Pets {
     notice.on('click', () => {
       this.notices.delete(notice);
       this.noticeClicked = Date.now();
-      // The click activates Hatstand first; opening Claude after that keeps Claude in front.
-      setTimeout(() => void this.openSession(pet, id), 300);
+      // macOS brings Hatstand forward for the click; step it straight back so Claude ends up in front.
+      app.hide();
+      void this.openSession(pet, id);
     });
     notice.on('close', () => this.notices.delete(notice));
     notice.show();
