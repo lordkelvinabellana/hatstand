@@ -367,7 +367,7 @@ export class Pets {
     const last = brief((await this.detail(pet.profile.id, id))?.messages ?? [], 45);
     const notice = {
       title: `${title || 'Claude Code'} · ${pet.profile.name}`,
-      body: `${state === 'ask' ? 'Needs you' : 'Done'}${last ? ` · ${last.length > 45 ? `${last.slice(0, 44).trimEnd()}…` : last}` : ''}`,
+      body: `${state === 'ask' ? 'Needs you' : 'Done'}${last ? ` · ${last}` : ''}`,
       // The pets' own jingle or voice already plays.
       sound: !(this.controller.settings.pets && this.controller.settings.petSounds),
       click: path.join(this.alerts, `click-${key}.json`),
