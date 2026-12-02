@@ -362,6 +362,8 @@ export class Pets {
       title: `${pet.profile.name}: ${title || 'Claude Code'}`,
       body: brief((await this.detail(pet.profile.id, id))?.messages ?? [], 160) || labels[state],
       subtitle: labels[state],
+      // The profile's own pet, in the pose for what happened (macOS shows it beside the text).
+      icon: nativeImage.createFromBuffer(encodePng(drawPet(pet.species, pet.profile.color, state, 0), 6)),
       // The pets' own jingle or voice already plays.
       silent: this.controller.settings.pets && this.controller.settings.petSounds,
     });
