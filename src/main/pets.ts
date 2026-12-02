@@ -97,6 +97,11 @@ export class Pets {
   private transcripts = new Map<string, { stamp: string; summary: SessionSummary }>();
   /** Shown notifications, held so their click handlers aren't garbage-collected. */
   private notices = new Set<Notification>();
+  private noticeClicked = 0;
+  /** A notification was just clicked: Hatstand's activation is for Claude, not for its own window. */
+  get openingFromNotice() {
+    return Date.now() - this.noticeClicked < 2000;
+  }
 
   constructor(
     root: string,
@@ -370,7 +375,9 @@ export class Pets {
     this.notices.add(notice);
     notice.on('click', () => {
       this.notices.delete(notice);
-      void this.openSession(pet, id);
+      this.noticeClicked = Date.now();
+      // The click activates Hatstand first; opening Claude after that keeps Claude in front.
+      setTimeout(() => void this.openSession(pet, id), 300);
     });
     notice.on('close', () => this.notices.delete(notice));
     notice.show();

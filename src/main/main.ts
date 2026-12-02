@@ -451,7 +451,9 @@ if (!handleSquirrelEvent()) {
       if (args.some((arg) => arg.startsWith('--profile='))) void launchArgument(args);
       else show();
     });
-    app.on('activate', show);
+    app.on('activate', () => {
+      if (!pets?.openingFromNotice) show();
+    });
     app.on('will-quit', () => globalShortcut.unregisterAll());
     app.on('before-quit', () => {
       quitting = true;
