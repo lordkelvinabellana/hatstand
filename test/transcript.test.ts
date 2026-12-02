@@ -44,4 +44,9 @@ test('brief keeps the end of the last assistant message, without markdown', asyn
   ]);
   assert.equal(text, 'I fixed the bug. See a.ts. Tests pass. Should I push it?');
   assert.equal(brief([{ role: 'assistant', text: 'One. Two. Three.' }], 8), 'Three.');
+  // A sentence too long to fit keeps its start, cut at a word.
+  assert.equal(
+    brief([{ role: 'assistant', text: "Batch 1's QA is still running in Patient Line." }], 30),
+    "Batch 1's QA is still…",
+  );
 });
