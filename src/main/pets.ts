@@ -97,6 +97,9 @@ export class Pets {
   /** Where Hatstand Alerts drops a file for each notification clicked. */
   private alerts: string;
   private alertsWatcher?: FSWatcher;
+  /** Sessions with a notification showing (`<profile>-<session>`), cleared once the session moves on. */
+  // shortcut: kept in memory, so notifications shown before a Hatstand restart stay until clicked or cleared.
+  private posted = new Set<string>();
 
   constructor(
     root: string,
@@ -301,15 +304,23 @@ export class Pets {
     let chime: 'ask' | 'done' | undefined;
     const fresh: { id: string; state: 'ask' | 'done' }[] = [];
     const now = Date.now();
+    const live = new Set<string>();
     for (const { id, session } of await this.read(pet, false)) {
       sessions.push(session);
+      live.add(id);
       const key = `${session.state}@${session.at}`;
       if (pet.seen.get(id) !== key && session.state !== 'working' && now - session.at < 60_000) {
         chime = chime === 'ask' ? 'ask' : session.state;
         fresh.push({ id, state: session.state });
       }
       pet.seen.set(id, key);
+      // Answered elsewhere: the session is working again, so its notification is stale.
+      if (session.state === 'working') this.unpost(pet, id);
     }
+    // Ended or removed sessions take their notifications with them.
+    for (const key of this.posted)
+      if (key.startsWith(`${pet.profile.id}-`) && !live.has(key.slice(pet.profile.id.length + 1)))
+        this.unpost(pet, key.slice(pet.profile.id.length + 1));
     const mood = petMood(!!this.controller.owned(pet.profile.id), sessions, now);
     const badge = petBadge(sessions, now);
     if (
@@ -366,14 +377,21 @@ export class Pets {
     // Two short lines: the session and profile, then what happened with a one-line taste of the last message.
     const last = brief((await this.detail(pet.profile.id, id))?.messages ?? [], 45);
     const notice = {
+      id: `${pet.profile.id}-${id}`,
       title: `${title || 'Claude Code'} · ${pet.profile.name}`,
-      body: `${state === 'ask' ? 'Needs you' : 'Done'}${last ? ` · ${last.length > 45 ? `${last.slice(0, 44).trimEnd()}…` : last}` : ''}`,
+      body: `${state === 'ask' ? 'Needs you' : 'Done'}${last ? ` · ${last}` : ''}`,
       // The pets' own jingle or voice already plays.
       sound: !(this.controller.settings.pets && this.controller.settings.petSounds),
       click: path.join(this.alerts, `click-${key}.json`),
       data: JSON.stringify({ profile: pet.profile.id, session: id }),
     };
+    this.posted.add(notice.id);
     execFile(alertsPath(), ['post', JSON.stringify(notice)], { timeout: 30_000 }, () => {});
+  }
+
+  private unpost(pet: Pet, id: string) {
+    const key = `${pet.profile.id}-${id}`;
+    if (this.posted.delete(key)) execFile(alertsPath(), ['remove', key], { timeout: 10_000 }, () => {});
   }
 
   /** Opens the session behind each notification clicked; the files are not trusted beyond naming one of our sessions. */
