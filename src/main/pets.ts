@@ -377,9 +377,17 @@ export class Pets {
     notice.on('click', () => {
       this.notices.delete(notice);
       this.noticeClicked = Date.now();
-      // macOS brings Hatstand forward for the click; step it straight back so Claude ends up in front.
-      app.hide();
-      void this.openSession(pet, id);
+      // macOS brings Hatstand forward after the click; once it has, step back so Claude ends up in front.
+      let done = false;
+      const go = () => {
+        if (done) return;
+        done = true;
+        app.off('did-become-active', go);
+        app.hide();
+        void this.openSession(pet, id);
+      };
+      app.on('did-become-active', go);
+      setTimeout(go, 600);
     });
     notice.on('close', () => this.notices.delete(notice));
     notice.show();
