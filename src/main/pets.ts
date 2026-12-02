@@ -363,11 +363,10 @@ export class Pets {
   private async notifyOf(pet: Pet, id: string, state: 'ask' | 'done') {
     const title = (await this.read(pet, false)).find((s) => s.id === id)?.summary?.title;
     const key = randomUUID();
-    // Kept to two short lines: who and which session, then what happened.
-    const last = brief((await this.detail(pet.profile.id, id))?.messages ?? [], 90);
+    // As small as macOS draws one: the session, then what happened and in which profile.
     const notice = {
-      title: `${pet.profile.name} · ${title || 'Claude Code'}`,
-      body: `${state === 'ask' ? 'Needs you' : 'Done'}${last ? ` · ${last.length > 90 ? `${last.slice(0, 89)}…` : last}` : ''}`,
+      title: title || 'Claude Code',
+      body: `${state === 'ask' ? 'Needs you' : 'Done'} · ${pet.profile.name}`,
       // The pets' own jingle or voice already plays.
       sound: !(this.controller.settings.pets && this.controller.settings.petSounds),
       click: path.join(this.alerts, `click-${key}.json`),
