@@ -9,6 +9,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Changed
 
+- **Notifications clear themselves.** A session keeps one notification, replaced rather than stacked, and it goes away once you have answered the session in Claude (it is working again) or the session ends. Notifications shown before Hatstand restarted stay until clicked or cleared.
 - A notification's or spoken alert's preview that is too long now keeps the start of the sentence and ends on a whole word with "…"; it used to lose its first letters.
 - **Unsigned Mac builds are signed ad hoc as Hatstand.** They kept Electron's own signature, named "Electron", so macOS refused Hatstand's notifications.
 - **Pets use less battery.** A pet is redrawn only when its picture changes, animates at a third of the speed on battery and stops while the screen is locked. Hatstand reads a burst of session changes once, and no longer reads sessions (or their transcripts) last heard from over 12 hours ago.
