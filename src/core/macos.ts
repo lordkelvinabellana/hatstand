@@ -58,19 +58,16 @@ export async function detectInstallation(override = ''): Promise<Installation | 
   }
   return null;
 }
-function helperPath() {
+function binPath(name: string) {
   const resources = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
-  // Packaged helper sits outside app.asar, where macOS can execute and sign it.
+  // Packaged helpers sit outside app.asar, where macOS can execute and sign them.
   return resources && !resources.endsWith('/Electron.app/Contents/Resources')
-    ? path.join(resources, 'hatstand-macos')
-    : path.resolve(
-        typeof __dirname === 'string' ? __dirname : 'dist',
-        '..',
-        'resources',
-        'bin',
-        'hatstand-macos',
-      );
+    ? path.join(resources, name)
+    : path.resolve(typeof __dirname === 'string' ? __dirname : 'dist', '..', 'resources', 'bin', name);
 }
+const helperPath = () => binPath('hatstand-macos');
+/** Hatstand Alerts, the windowless app that posts Hatstand's notifications. */
+export const alertsPath = () => binPath('Hatstand Alerts.app/Contents/MacOS/HatstandAlerts');
 async function helper(
   args: string[],
   options: { cwd?: string; env?: NodeJS.ProcessEnv; timeout?: number } = {},

@@ -39,7 +39,7 @@ import {
   withPetHooks,
 } from '../core/pets.ts';
 import type { Profile } from '../core/profiles.ts';
-import { findNotch } from '../core/macos.ts';
+import { alertsPath, findNotch } from '../core/macos.ts';
 import { Notch } from './notch.ts';
 import { type PanelSession, panelHtml } from './panel.ts';
 import type { SessionView } from '../shared.ts';
@@ -94,6 +94,9 @@ export class Pets {
   /** Which sessions are expanded in each pet's panel; unset shows the most urgent one open. */
   private expanded = new Map<string, string[]>();
   private transcripts = new Map<string, { stamp: string; summary: SessionSummary }>();
+  /** Where Hatstand Alerts drops a file for each notification clicked. */
+  private alerts: string;
+  private alertsWatcher?: FSWatcher;
 
   constructor(
     root: string,
@@ -103,6 +106,7 @@ export class Pets {
   ) {
     this.script = path.join(root, 'pet-hook.sh');
     this.sounds = path.join(root, 'pet-sounds');
+    this.alerts = path.join(root, 'alerts');
     for (const event of ['display-added', 'display-removed', 'display-metrics-changed'] as const)
       screen.on(event as 'display-added', this.moved);
     this.animate();
@@ -111,6 +115,9 @@ export class Pets {
   async start() {
     await fs.writeFile(this.script, hookScript, { mode: 0o755 });
     await fs.mkdir(this.sounds, { recursive: true });
+    await fs.mkdir(this.alerts, { recursive: true });
+    this.alertsWatcher = watch(this.alerts, () => void this.openClicked());
+    this.alertsWatcher.on('error', () => {});
     for (let species = 0; species < speciesNames.length; species++)
       for (const kind of ['ask', 'done'] as const)
         await fs.writeFile(path.join(this.sounds, `${kind}-${species}.wav`), petSound(kind, species));
@@ -173,7 +180,9 @@ export class Pets {
     return this.placing;
   }
   private async placeNow() {
-    const area = this.controller.settings.petNotch && this.pets.size ? await findNotch() : null;
+    // With the pets off, Hatstand still tracks sessions (for notifications and its pages) but shows nothing.
+    const shown = this.controller.settings.pets;
+    const area = shown && this.controller.settings.petNotch && this.pets.size ? await findNotch() : null;
     if (this.disposed) return;
     const at = JSON.stringify(area);
     if (at !== this.notchAt) {
@@ -192,7 +201,7 @@ export class Pets {
       for (const pet of this.pets.values()) pet.image = undefined;
     }
     for (const pet of this.pets.values()) {
-      if (this.notch) {
+      if (this.notch || !shown) {
         pet.tray?.destroy();
         pet.tray = undefined;
       } else if (!pet.tray) {
@@ -235,6 +244,7 @@ export class Pets {
     for (const event of ['display-added', 'display-removed', 'display-metrics-changed'] as const)
       screen.off(event as 'display-added', this.moved);
     this.notch?.destroy();
+    this.alertsWatcher?.close();
     clearTimeout(this.timer);
     for (const pet of this.pets.values()) {
       pet.watcher?.close();
@@ -313,7 +323,9 @@ export class Pets {
       this.draw(pet);
     }
     if (this.panelFor === pet && this.panel?.isVisible()) void this.showPanel(pet, true);
-    if (chime && !quiet) {
+    if (!quiet && this.controller.settings.notifications)
+      for (const item of fresh) void this.notifyOf(pet, item.id, item.state);
+    if (chime && !quiet && this.controller.settings.pets) {
       if (this.controller.settings.petSpeech && this.controller.settings.petSounds) {
         for (const item of fresh) this.spoken.push({ pet, ...item });
         void this.drain();
@@ -347,6 +359,38 @@ export class Pets {
     }
   }
 
+  /** A Mac notification, posted by Hatstand Alerts; clicking it opens the session in its own profile's Claude. */
+  private async notifyOf(pet: Pet, id: string, state: 'ask' | 'done') {
+    const title = (await this.read(pet, false)).find((s) => s.id === id)?.summary?.title;
+    const key = randomUUID();
+    // Two short lines: the session and profile, then what happened with a one-line taste of the last message.
+    const last = brief((await this.detail(pet.profile.id, id))?.messages ?? [], 45);
+    const notice = {
+      title: `${title || 'Claude Code'} · ${pet.profile.name}`,
+      body: `${state === 'ask' ? 'Needs you' : 'Done'}${last ? ` · ${last.length > 45 ? `${last.slice(0, 44).trimEnd()}…` : last}` : ''}`,
+      // The pets' own jingle or voice already plays.
+      sound: !(this.controller.settings.pets && this.controller.settings.petSounds),
+      click: path.join(this.alerts, `click-${key}.json`),
+      data: JSON.stringify({ profile: pet.profile.id, session: id }),
+    };
+    execFile(alertsPath(), ['post', JSON.stringify(notice)], { timeout: 30_000 }, () => {});
+  }
+
+  /** Opens the session behind each notification clicked; the files are not trusted beyond naming one of our sessions. */
+  private async openClicked() {
+    for (const name of await fs.readdir(this.alerts).catch(() => [] as string[])) {
+      if (!/^click-[\w-]+\.json$/.test(name)) continue;
+      const file = path.join(this.alerts, name);
+      const text = await fs.readFile(file, 'utf8').catch(() => '');
+      await fs.rm(file, { force: true });
+      try {
+        const { profile, session } = JSON.parse(text);
+        const pet = this.pets.get(profile);
+        if (pet && /^[A-Za-z0-9_-]{1,100}$/.test(session)) await this.openSession(pet, session);
+      } catch {}
+    }
+  }
+
   private play(kind: 'ask' | 'done', species: number) {
     if (!this.controller.settings.petSounds) return;
     if (Date.now() - this.lastSound < 1500) return;
@@ -355,6 +399,7 @@ export class Pets {
   }
 
   private draw(pet: Pet) {
+    if (!this.controller.settings.pets) return;
     const png = encodePng(drawPet(pet.species, pet.profile.color, pet.mood, this.frame, pet.badge), 2);
     // Setting an image redraws the menu bar even when nothing changed, and most frames are identical.
     if (pet.image?.equals(png)) return;
@@ -454,7 +499,7 @@ export class Pets {
       const transcript = session.transcript ? path.resolve(session.transcript) : '';
       // Only this profile's own transcripts: the pet files are not trusted to point elsewhere.
       if (
-        (all || session.state === 'done') &&
+        (all || session.state !== 'working') &&
         transcript.startsWith(code + path.sep) &&
         transcript.endsWith('.jsonl')
       ) {
