@@ -363,25 +363,17 @@ export class Pets {
   private async notifyOf(pet: Pet, id: string, state: 'ask' | 'done') {
     const title = (await this.read(pet, false)).find((s) => s.id === id)?.summary?.title;
     const key = randomUUID();
-    // The profile's own pet, in the pose for what happened; macOS moves the file into its own store.
-    const image = path.join(this.alerts, `pet-${key}.png`);
-    await fs.writeFile(image, encodePng(drawPet(pet.species, pet.profile.color, state, 0), 6));
+    // Kept to two short lines: who and which session, then what happened.
+    const last = brief((await this.detail(pet.profile.id, id))?.messages ?? [], 90);
     const notice = {
-      title: `${pet.profile.name}: ${title || 'Claude Code'}`,
-      subtitle: labels[state],
-      body: brief((await this.detail(pet.profile.id, id))?.messages ?? [], 160) || labels[state],
-      image,
+      title: `${pet.profile.name} · ${title || 'Claude Code'}`,
+      body: `${state === 'ask' ? 'Needs you' : 'Done'}${last ? ` · ${last.length > 90 ? `${last.slice(0, 89)}…` : last}` : ''}`,
       // The pets' own jingle or voice already plays.
       sound: !(this.controller.settings.pets && this.controller.settings.petSounds),
       click: path.join(this.alerts, `click-${key}.json`),
       data: JSON.stringify({ profile: pet.profile.id, session: id }),
     };
-    execFile(
-      alertsPath(),
-      ['post', JSON.stringify(notice)],
-      { timeout: 30_000 },
-      () => void fs.rm(image, { force: true }),
-    );
+    execFile(alertsPath(), ['post', JSON.stringify(notice)], { timeout: 30_000 }, () => {});
   }
 
   /** Opens the session behind each notification clicked; the files are not trusted beyond naming one of our sessions. */

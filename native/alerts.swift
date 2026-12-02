@@ -1,6 +1,6 @@
 // Hatstand Alerts: posts Hatstand's notifications from an app with no windows, so clicking one never
 // brings a Hatstand window forward (macOS always activates the app that posted a notification).
-// Usage: HatstandAlerts post '<json>'  with {title, subtitle, body, image?, sound, click, data}.
+// Usage: HatstandAlerts post '<json>'  with {title, body, sound, click, data}.
 // A click launches (or wakes) this app; it writes `data` to the `click` file Hatstand watches, then quits.
 import AppKit
 import UserNotifications
@@ -33,14 +33,9 @@ final class Alerts: NSObject, NSApplicationDelegate, UNUserNotificationCenterDel
             guard allowed else { exit(1) }
             let content = UNMutableNotificationContent()
             content.title = title
-            content.subtitle = value["subtitle"] as? String ?? ""
             content.body = value["body"] as? String ?? ""
             content.userInfo = ["click": click, "data": data]
             if value["sound"] as? Bool == true { content.sound = .default }
-            if let image = value["image"] as? String,
-               let picture = try? UNNotificationAttachment(identifier: "pet", url: URL(fileURLWithPath: image)) {
-                content.attachments = [picture]
-            }
             let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
             center.add(request) { error in exit(error == nil ? 0 : 1) }
         }
