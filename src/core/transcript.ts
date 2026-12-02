@@ -46,5 +46,7 @@ export function brief(messages: Message[], max = 220): string {
     picked.unshift(sentence.trim());
     length += sentence.length;
   }
-  return picked.join(' ').slice(-max);
+  const text = picked.join(' ');
+  // A single sentence longer than max keeps its start and is cut at a word, never mid-word at the front.
+  return text.length > max ? `${text.slice(0, max - 1).replace(/\s+\S*$/, '')}…` : text;
 }
