@@ -9,6 +9,7 @@ import {
   Menu,
   type MenuItemConstructorOptions,
   nativeImage,
+  Notification,
   powerMonitor,
   screen,
   Tray,
@@ -94,6 +95,8 @@ export class Pets {
   /** Which sessions are expanded in each pet's panel; unset shows the most urgent one open. */
   private expanded = new Map<string, string[]>();
   private transcripts = new Map<string, { stamp: string; summary: SessionSummary }>();
+  /** Shown notifications, held so their click handlers aren't garbage-collected. */
+  private notices = new Set<Notification>();
 
   constructor(
     root: string,
@@ -173,7 +176,9 @@ export class Pets {
     return this.placing;
   }
   private async placeNow() {
-    const area = this.controller.settings.petNotch && this.pets.size ? await findNotch() : null;
+    // With the pets off, Hatstand still tracks sessions (for notifications and its pages) but shows nothing.
+    const shown = this.controller.settings.pets;
+    const area = shown && this.controller.settings.petNotch && this.pets.size ? await findNotch() : null;
     if (this.disposed) return;
     const at = JSON.stringify(area);
     if (at !== this.notchAt) {
@@ -192,7 +197,7 @@ export class Pets {
       for (const pet of this.pets.values()) pet.image = undefined;
     }
     for (const pet of this.pets.values()) {
-      if (this.notch) {
+      if (this.notch || !shown) {
         pet.tray?.destroy();
         pet.tray = undefined;
       } else if (!pet.tray) {
@@ -313,7 +318,9 @@ export class Pets {
       this.draw(pet);
     }
     if (this.panelFor === pet && this.panel?.isVisible()) void this.showPanel(pet, true);
-    if (chime && !quiet) {
+    if (!quiet && this.controller.settings.notifications)
+      for (const item of fresh) void this.notifyOf(pet, item.id, item.state);
+    if (chime && !quiet && this.controller.settings.pets) {
       if (this.controller.settings.petSpeech && this.controller.settings.petSounds) {
         for (const item of fresh) this.spoken.push({ pet, ...item });
         void this.drain();
@@ -347,6 +354,26 @@ export class Pets {
     }
   }
 
+  /** A native notification that opens the session in its own profile's Claude when clicked. */
+  private async notifyOf(pet: Pet, id: string, state: 'ask' | 'done') {
+    if (!Notification.isSupported()) return;
+    const title = (await this.read(pet, false)).find((s) => s.id === id)?.summary?.title;
+    const notice = new Notification({
+      title: `${pet.profile.name}: ${title || 'Claude Code'}`,
+      body: brief((await this.detail(pet.profile.id, id))?.messages ?? [], 160) || labels[state],
+      subtitle: labels[state],
+      // The pets' own jingle or voice already plays.
+      silent: this.controller.settings.pets && this.controller.settings.petSounds,
+    });
+    this.notices.add(notice);
+    notice.on('click', () => {
+      this.notices.delete(notice);
+      void this.openSession(pet, id);
+    });
+    notice.on('close', () => this.notices.delete(notice));
+    notice.show();
+  }
+
   private play(kind: 'ask' | 'done', species: number) {
     if (!this.controller.settings.petSounds) return;
     if (Date.now() - this.lastSound < 1500) return;
@@ -355,6 +382,7 @@ export class Pets {
   }
 
   private draw(pet: Pet) {
+    if (!this.controller.settings.pets) return;
     const png = encodePng(drawPet(pet.species, pet.profile.color, pet.mood, this.frame, pet.badge), 2);
     // Setting an image redraws the menu bar even when nothing changed, and most frames are identical.
     if (pet.image?.equals(png)) return;
@@ -454,7 +482,7 @@ export class Pets {
       const transcript = session.transcript ? path.resolve(session.transcript) : '';
       // Only this profile's own transcripts: the pet files are not trusted to point elsewhere.
       if (
-        (all || session.state === 'done') &&
+        (all || session.state !== 'working') &&
         transcript.startsWith(code + path.sep) &&
         transcript.endsWith('.jsonl')
       ) {

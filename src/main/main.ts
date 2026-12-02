@@ -193,22 +193,24 @@ async function syncOperator() {
 async function syncShell() {
   const profiles = (await store.load()).profiles;
   await syncOperator().catch(reportError);
-  // Pets can be switched on and off in Settings; the hook files they read stay in place.
-  if (process.platform === 'darwin' && controller.settings.pets && !pets) {
+  // Pets and notifications share the session tracking; the hook files they read stay in place.
+  const tracking = controller.settings.pets || controller.settings.notifications;
+  if (process.platform === 'darwin' && tracking && !pets) {
     pets = new Pets(root, controller, (id, session) => void openSession(id, session));
     await pets.start().catch(() => {});
-  } else if (pets && !controller.settings.pets) {
+  } else if (pets && !tracking) {
     pets.dispose();
     pets = undefined;
     if (!tray) tray = createTray(show);
   }
   if (pets) {
     await pets.update(profiles, trayMenu(profiles, controller, trayActions));
-    // The pets carry the Hatstand menu; the hat comes back only when there are no profiles.
-    if (pets.count && tray) {
+    // The pets carry the Hatstand menu; the hat comes back when they're off or there are no profiles.
+    const shown = controller.settings.pets && pets.count;
+    if (shown && tray) {
       tray.destroy();
       tray = undefined;
-    } else if (!pets.count && !tray) tray = createTray(show);
+    } else if (!shown && !tray) tray = createTray(show);
   }
   // After the pets, which also rewrite each profile's settings.json.
   await wireBrains(root, controller, profiles).catch(() => {});

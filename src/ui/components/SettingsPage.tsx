@@ -128,6 +128,20 @@ export function SettingsPage() {
             <h2>Menu-bar pets</h2>
             <label className="setting-row">
               <span>
+                Notifications
+                <small>
+                  A Mac notification when a session needs you or finishes. Clicking it opens that session in
+                  its own profile. Turn off Claude’s own notifications so you don’t get two.
+                </small>
+              </span>
+              <input
+                type="checkbox"
+                checked={settings.notifications}
+                onChange={(e) => setSettings({ ...settings, notifications: e.target.checked })}
+              />
+            </label>
+            <label className="setting-row">
+              <span>
                 Show a pet for each profile
                 <small>Shows when that account’s Claude Code is working, needs you, or is done.</small>
               </span>

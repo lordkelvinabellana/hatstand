@@ -20,6 +20,8 @@ export interface Settings {
   petSpeech: boolean;
   /** macOS: pets, memory use and temperature sit beside the notch, where there is one, instead of in the menu bar. */
   petNotch: boolean;
+  /** macOS: a native notification when a session needs you or finishes; clicking it opens that session. */
+  notifications: boolean;
   /** macOS: a global shortcut records speech and types it where the cursor is. */
   /** macOS: lets an outside agent (Codex) list profiles and sessions and start sessions, over a private socket. */
   operator: boolean;
@@ -48,6 +50,7 @@ export const defaults: Settings = {
   petSounds: true,
   petSpeech: true,
   petNotch: false,
+  notifications: true,
   operator: false,
   vaultIdle: false,
   syncEnabled: false,
@@ -90,6 +93,7 @@ export function validateSettings(input: unknown): Settings {
     typeof value.petSounds !== 'boolean' ||
     typeof value.petSpeech !== 'boolean' ||
     typeof value.petNotch !== 'boolean' ||
+    typeof value.notifications !== 'boolean' ||
     typeof value.operator !== 'boolean' ||
     typeof value.vaultIdle !== 'boolean' ||
     typeof value.syncEnabled !== 'boolean' ||
@@ -124,6 +128,7 @@ export function validateSettings(input: unknown): Settings {
     petSounds: value.petSounds,
     petSpeech: value.petSpeech,
     petNotch: value.petNotch,
+    notifications: value.notifications,
     operator: value.operator,
     vaultIdle: value.vaultIdle,
     syncEnabled: value.syncEnabled,

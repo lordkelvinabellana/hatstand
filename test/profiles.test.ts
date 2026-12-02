@@ -97,6 +97,7 @@ test('settings from older versions gain new defaults; invalid values are rejecte
   assert.equal(settings.setupComplete, false);
   assert.equal(settings.pets, true);
   assert.equal(settings.petSounds, true);
+  assert.equal(settings.notifications, true);
   assert.throws(() => validateSettings({ ...defaults, pets: 'yes' }));
   // Versions the user marked as working: older files load without them; junk is refused.
   assert.deepEqual(settings.confirmedVersions, []);
