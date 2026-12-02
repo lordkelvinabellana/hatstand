@@ -5,12 +5,10 @@ import { type FSWatcher, watch } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import {
-  app,
   BrowserWindow,
   Menu,
   type MenuItemConstructorOptions,
   nativeImage,
-  Notification,
   powerMonitor,
   screen,
   Tray,
@@ -41,7 +39,7 @@ import {
   withPetHooks,
 } from '../core/pets.ts';
 import type { Profile } from '../core/profiles.ts';
-import { findNotch } from '../core/macos.ts';
+import { alertsPath, findNotch } from '../core/macos.ts';
 import { Notch } from './notch.ts';
 import { type PanelSession, panelHtml } from './panel.ts';
 import type { SessionView } from '../shared.ts';
@@ -96,13 +94,9 @@ export class Pets {
   /** Which sessions are expanded in each pet's panel; unset shows the most urgent one open. */
   private expanded = new Map<string, string[]>();
   private transcripts = new Map<string, { stamp: string; summary: SessionSummary }>();
-  /** Shown notifications, held so their click handlers aren't garbage-collected. */
-  private notices = new Set<Notification>();
-  private noticeClicked = 0;
-  /** A notification was just clicked: Hatstand's activation is for Claude, not for its own window. */
-  get openingFromNotice() {
-    return Date.now() - this.noticeClicked < 2000;
-  }
+  /** Where Hatstand Alerts drops a file for each notification clicked. */
+  private alerts: string;
+  private alertsWatcher?: FSWatcher;
 
   constructor(
     root: string,
@@ -112,6 +106,7 @@ export class Pets {
   ) {
     this.script = path.join(root, 'pet-hook.sh');
     this.sounds = path.join(root, 'pet-sounds');
+    this.alerts = path.join(root, 'alerts');
     for (const event of ['display-added', 'display-removed', 'display-metrics-changed'] as const)
       screen.on(event as 'display-added', this.moved);
     this.animate();
@@ -120,6 +115,9 @@ export class Pets {
   async start() {
     await fs.writeFile(this.script, hookScript, { mode: 0o755 });
     await fs.mkdir(this.sounds, { recursive: true });
+    await fs.mkdir(this.alerts, { recursive: true });
+    this.alertsWatcher = watch(this.alerts, () => void this.openClicked());
+    this.alertsWatcher.on('error', () => {});
     for (let species = 0; species < speciesNames.length; species++)
       for (const kind of ['ask', 'done'] as const)
         await fs.writeFile(path.join(this.sounds, `${kind}-${species}.wav`), petSound(kind, species));
@@ -246,6 +244,7 @@ export class Pets {
     for (const event of ['display-added', 'display-removed', 'display-metrics-changed'] as const)
       screen.off(event as 'display-added', this.moved);
     this.notch?.destroy();
+    this.alertsWatcher?.close();
     clearTimeout(this.timer);
     for (const pet of this.pets.values()) {
       pet.watcher?.close();
@@ -360,37 +359,44 @@ export class Pets {
     }
   }
 
-  /** A native notification that opens the session in its own profile's Claude when clicked. */
+  /** A Mac notification, posted by Hatstand Alerts; clicking it opens the session in its own profile's Claude. */
   private async notifyOf(pet: Pet, id: string, state: 'ask' | 'done') {
-    if (!Notification.isSupported()) return;
     const title = (await this.read(pet, false)).find((s) => s.id === id)?.summary?.title;
-    const notice = new Notification({
+    const key = randomUUID();
+    // The profile's own pet, in the pose for what happened; macOS moves the file into its own store.
+    const image = path.join(this.alerts, `pet-${key}.png`);
+    await fs.writeFile(image, encodePng(drawPet(pet.species, pet.profile.color, state, 0), 6));
+    const notice = {
       title: `${pet.profile.name}: ${title || 'Claude Code'}`,
-      body: brief((await this.detail(pet.profile.id, id))?.messages ?? [], 160) || labels[state],
       subtitle: labels[state],
-      // The profile's own pet, in the pose for what happened (macOS shows it beside the text).
-      icon: nativeImage.createFromBuffer(encodePng(drawPet(pet.species, pet.profile.color, state, 0), 6)),
+      body: brief((await this.detail(pet.profile.id, id))?.messages ?? [], 160) || labels[state],
+      image,
       // The pets' own jingle or voice already plays.
-      silent: this.controller.settings.pets && this.controller.settings.petSounds,
-    });
-    this.notices.add(notice);
-    notice.on('click', () => {
-      this.notices.delete(notice);
-      this.noticeClicked = Date.now();
-      // macOS brings Hatstand forward after the click; once it has, step back so Claude ends up in front.
-      let done = false;
-      const go = () => {
-        if (done) return;
-        done = true;
-        app.off('did-become-active', go);
-        app.hide();
-        void this.openSession(pet, id);
-      };
-      app.on('did-become-active', go);
-      setTimeout(go, 600);
-    });
-    notice.on('close', () => this.notices.delete(notice));
-    notice.show();
+      sound: !(this.controller.settings.pets && this.controller.settings.petSounds),
+      click: path.join(this.alerts, `click-${key}.json`),
+      data: JSON.stringify({ profile: pet.profile.id, session: id }),
+    };
+    execFile(
+      alertsPath(),
+      ['post', JSON.stringify(notice)],
+      { timeout: 30_000 },
+      () => void fs.rm(image, { force: true }),
+    );
+  }
+
+  /** Opens the session behind each notification clicked; the files are not trusted beyond naming one of our sessions. */
+  private async openClicked() {
+    for (const name of await fs.readdir(this.alerts).catch(() => [] as string[])) {
+      if (!/^click-[\w-]+\.json$/.test(name)) continue;
+      const file = path.join(this.alerts, name);
+      const text = await fs.readFile(file, 'utf8').catch(() => '');
+      await fs.rm(file, { force: true });
+      try {
+        const { profile, session } = JSON.parse(text);
+        const pet = this.pets.get(profile);
+        if (pet && /^[A-Za-z0-9_-]{1,100}$/.test(session)) await this.openSession(pet, session);
+      } catch {}
+    }
   }
 
   private play(kind: 'ask' | 'done', species: number) {

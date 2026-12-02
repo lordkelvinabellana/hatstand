@@ -21,7 +21,7 @@ module.exports = {
           },
           appCategoryType: 'public.app-category.productivity',
           darwinDarkModeSupport: true,
-          extraResource: ['resources/bin/hatstand-macos'],
+          extraResource: ['resources/bin/hatstand-macos', 'resources/bin/Hatstand Alerts.app'],
           ...(signedRelease
             ? {
                 osxSign: {

@@ -15,5 +15,6 @@ const paths = await packager({
 });
 // Unsigned Mac builds keep Electron's own ad-hoc signature, named "Electron"; macOS then refuses the app's notifications.
 if (process.platform === 'darwin' && !config.packagerConfig.osxSign)
-  for (const dir of paths) execFileSync('codesign', ['--force', '--deep', '--sign', '-', `${dir}/Hatstand.app`]);
+  for (const dir of paths)
+    execFileSync('codesign', ['--force', '--deep', '--sign', '-', `${dir}/Hatstand.app`]);
 console.log(paths.join('\n'));
